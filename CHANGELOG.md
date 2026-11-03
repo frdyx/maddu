@@ -11,6 +11,45 @@ narrative summary.
 
 ---
 
+## [v1.160.0] · 2027-01-01 · gate loading can't be hijacked
+
+Batch 1 of system1's upstream brief (its D3 findings RT13-5, RT14-1, RT15-1,
+RT16-3, RT16-4, RT17-4). system1 worked around each of these on its own side.
+
+- **A gate folder holds only gates.** A `.mjs` in `gates/builtin/` or
+  `.maddu/gates/` that exports no gate used to be skipped silently, after its
+  top-level code had run. It is now a load error and fails `doctor`
+  ("exports no gate"). The loaded gate is a copy, so a file imported later
+  can't swap the `run` the runner holds.
+- **`--gate <id>` imports one file.** `runGates({ onlyId })` imports only
+  `<id>.mjs` from each folder. Before, it imported every file in both folders
+  to learn their ids, so any stray file ran on every `slice-stop`
+  (`slice-scope`, `completion-claim`) and every `audit` check. An operator gate
+  whose file is named otherwise is still found: with no builtin and no operator
+  file of that name, only `.maddu/gates/` is scanned. A phase run still imports
+  everything, so a gate file that won't load still fails `plan new` (v1.157.0).
+- **One id, one gate.** "Later-loaded with the same id wins" is gone. Two files
+  exporting one id fail as a duplicate (severity critical), naming both files
+  and their digests. An operator gate replaces a builtin only when its file is
+  named `<id>.mjs` and `maddu.json` `gates.overrides["<id>"]` holds its
+  `sha256:` digest. This is a breaking change for a host that shadows a builtin
+  today: its `doctor` fails until it pins the file (operator decision,
+  2026-11-03).
+- **The runner never reads the cwd.** It used to pair `repoRoot` with whatever
+  `resolveRoots(process.cwd())` returned when either leg matched, so a library
+  caller standing in another folder with `MADDU_STATE_ROOT` set had that folder
+  judged, and the verdict landed on the host spine. `ctx.roots` now comes from
+  `opts.roots`, otherwise `{ repoRoot, repoRoot }`. The verbs that judge their
+  own checkout (`ci`, `trust`, `plan new`'s pre-plan gates, `goal done` /
+  `plan complete`, `slice-stop`) resolve the pair themselves
+  (`commands/_spine.mjs` `gateRootsFor`), so the CLI behaves as before.
+
+Tests: `gate-loading-hijack` (new) 3/13 on 1.157.0, 17/0 now.
+`audit-traceability` 2.4 now pins its override, and a new row checks that an
+unpinned one fails. Three `acceptance-proven-gate` rows that relied on the cwd
+pass the pair explicitly. Codex funnel owed: Codex was over its usage limit
+on 2026-11-03.
+
 ## [v1.159.0] · 2027-01-01 · kill means stopped
 
 **`maddu worker kill` did not stop anything.** It wrote an event, printed

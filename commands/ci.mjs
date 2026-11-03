@@ -27,7 +27,7 @@ import { mkdir, readFile, writeFile, appendFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 
 import { parseFlags } from './_args.mjs';
-import { loadSpineLib, resolveRepoRoot } from './_spine.mjs';
+import { loadSpineLib, resolveRepoRoot, gateRootsFor } from './_spine.mjs';
 import { loadLib } from './_libroot.mjs';
 
 const C = { dim: '\x1b[2m', green: '\x1b[32m', red: '\x1b[31m', yellow: '\x1b[33m', reset: '\x1b[0m' };
@@ -151,7 +151,7 @@ export default async function ciCmd(argv) {
   }
 
   // ── run the gates (headless: no spine writes from CI) ──────────────────────
-  const result = await gatesLib.runGates(repoRoot, { emitEvents: false });
+  const result = await gatesLib.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot) });
   const runs = result.runs;
 
   // ── pin ─────────────────────────────────────────────────────────────────--

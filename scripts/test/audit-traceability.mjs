@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // PR2 contract 2.1–2.5. Loaded builtin identities and the public audit verdict.
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, unlink, copyFile } from 'node:fs/promises';
+import { mkdir, writeFile, unlink, copyFile, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmp, cleanupFixtures, sourceRoot } from './_pr1-fixtures.mjs';
 import { repoFixture, sourceFixture, fixtureCli, nodeFixture, readChildJson, sameSet } from './_pr2-fixtures.mjs';
@@ -70,11 +71,27 @@ export default { id: 'pr2-control-gate', severity: 'safety',
   });
 
   await mkdir(join(root, '.maddu/gates'), { recursive: true });
-  await writeFile(join(root, '.maddu/gates/override.mjs'), `
+  // v1.160.0: an operator gate replaces a builtin only when it is named
+  // <id>.mjs and maddu.json gates.overrides pins its digest; unpinned it is a
+  // duplicate and fails.
+  const overridePath = join(root, '.maddu/gates/rule-1-files-only.mjs');
+  await writeFile(overridePath, `
 export default { id: 'rule-1-files-only', severity: 'safety',
   run: async () => ({ ok: false, message: 'pr2 operator override actually ran' }) };
 `);
-  await row('2.4-override-control', 'a real operator override runs under the builtin identity', () => {
+  const runOverride = () => readChildJson(nodeFixture(root, `
+      import { pathToFileURL } from 'node:url';
+      const { runGates } = await import(pathToFileURL(process.argv[1]));
+      const result = await runGates(process.cwd(), { onlyId: 'rule-1-files-only', emitEvents: false });
+      console.log(JSON.stringify(result.runs));
+    `, [join(sourceRoot, 'template/maddu/runtime/lib/gates.mjs')]));
+  await row('2.4-unpinned-override-fails', 'an unpinned operator override is a duplicate, not the gate', () => {
+    const runs = runOverride();
+    assert.ok(runs.length === 1 && runs[0].status === 'fail' && /defined by 2 files/.test(runs[0].message), JSON.stringify(runs));
+  });
+  const digest = 'sha256:' + createHash('sha256').update(await readFile(overridePath)).digest('hex');
+  await writeFile(join(root, 'maddu.json'), JSON.stringify({ gates: { overrides: { 'rule-1-files-only': digest } } }));
+  await row('2.4-override-control', 'a pinned operator override runs under the builtin identity', () => {
     const runs = readChildJson(nodeFixture(root, `
       import { pathToFileURL } from 'node:url';
       const { runGates } = await import(pathToFileURL(process.argv[1]));

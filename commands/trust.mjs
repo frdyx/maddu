@@ -15,7 +15,7 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseFlags } from './_args.mjs';
-import { loadSpineLib, resolveRepoRoot } from './_spine.mjs';
+import { loadSpineLib, resolveRepoRoot, gateRootsFor } from './_spine.mjs';
 import { loadLib } from './_libroot.mjs';
 
 async function loadTrustLib() {
@@ -281,7 +281,7 @@ async function cmdReport(repoRoot, flags, lib, spineLib) {
   // Doctor snapshot. Layout-aware.
   try {
     const gates = await loadLib('gates.mjs');
-    const result = await gates.runGates(repoRoot, { emitEvents: false });
+    const result = await gates.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot) });
     const failed = (result.runs || []).filter((r) => r.status === 'fail').map((r) => r.gateId);
     extras.doctor = {
       total: result.summary?.total ?? (result.runs?.length || 0),

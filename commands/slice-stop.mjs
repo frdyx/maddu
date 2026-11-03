@@ -128,6 +128,7 @@ export default async function sliceStop(argv) {
         onlyId: 'slice-scope',
         emitEvents: true,
         ctx: baseCtx,
+        roots: { workRoot, stateRoot: repoRoot },
         // Earned autonomy (v1.92.0): stamp the session onto the GATE_RAN so the
         // scorer binds it exactly. No sliceId — the SLICE_STOP event id doesn't
         // exist yet at gate time.
@@ -153,6 +154,7 @@ export default async function sliceStop(argv) {
         onlyId: 'completion-claim',
         emitEvents: true,
         ctx: { repoRoot, paths, spine, projections, project: () => projections.project(repoRoot) },
+        roots: { workRoot, stateRoot: repoRoot },
         attribution: { actor: sessionId, lane: flags.lane || null },
       });
       const run = cc.runs[0];

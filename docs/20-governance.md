@@ -65,6 +65,36 @@ export default {
 
 Each run emits one `GATE_RAN` event per gate. The cockpit's **Gates** route and `GET /bridge/gates?limit=N` surface recent history.
 
+### How gates load (v1.160.0)
+
+Importing a file runs its code, so the runner treats both gate folders as
+code it trusts, and keeps them to that:
+
+- **A gate folder holds only gates.** A `.mjs` file in either folder that
+  doesn't export a gate (`default { id, run }`) is a load error and fails
+  `doctor`, the same as a file that won't import. Keep helpers outside the
+  gate folders and import them from there.
+- **One gate per file name.** `maddu doctor --gate <id>` (and every
+  `runGates({ onlyId })`) imports only `<id>.mjs` from each folder. Name a
+  gate's file after its id. An operator gate named otherwise is still found,
+  but only by importing the whole `.maddu/gates/` folder.
+- **One id, one gate.** Two files exporting the same id fail as a duplicate,
+  with both paths and digests in the message. The one exception: an operator
+  gate replaces a builtin when its file is named `<id>.mjs` and `maddu.json`
+  pins its digest:
+
+  ```json
+  { "gates": { "overrides": { "tracked-source-drift": "sha256:<hex of .maddu/gates/tracked-source-drift.mjs>" } } }
+  ```
+
+  Any change to the file breaks the pin, and the duplicate fails again until
+  you re-pin. The failure message prints the digest to pin.
+- **Roots come from the caller.** A gate that reads the working tree uses
+  `ctx.roots = { workRoot, stateRoot }`. The runner takes the pair from
+  `runGates(repoRoot, { roots })` and otherwise uses `repoRoot` for both. It
+  never reads the process's current folder. The `maddu` verbs pass the pair
+  for the checkout you run them in, so from the CLI nothing changes.
+
 ### Tracking host gates (v1.157.0)
 
 Operator gates are source, so a host project can commit them where Máddu

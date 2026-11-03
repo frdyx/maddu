@@ -195,7 +195,7 @@ A **goal** is a one-sentence objective with zero-or-more constraints, declared v
 
 ### Gates
 
-A **gate** is a single check with one of three severities (`critical`, `safety`, `warn`). Each gate exports `{ id, severity, description, run(ctx) → {ok, message, evidence?} }`. `maddu doctor` is a fan-out runner that discovers framework gates at `template/maddu/runtime/gates/builtin/` and operator gates at `.maddu/gates/`. Every run emits a `GATE_RAN` event. Operator gates with the same id as a built-in override it.
+A **gate** is a single check with one of three severities (`critical`, `safety`, `warn`). Each gate exports `{ id, severity, description, run(ctx) → {ok, message, evidence?} }`. `maddu doctor` is a fan-out runner that discovers framework gates at `template/maddu/runtime/gates/builtin/` and operator gates at `.maddu/gates/`. Every run emits a `GATE_RAN` event. Two gates with one id fail as a duplicate; an operator gate replaces a built-in only when `maddu.json` `gates.overrides` pins its digest (v1.160.0, see [20-governance.md](20-governance.md#how-gates-load-v11600)).
 
 ### Tracked sources
 

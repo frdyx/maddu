@@ -15,6 +15,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadLib } from './_libroot.mjs';
+import { gateRootsFor } from './_spine.mjs';
 
 // Which gate failures count as "blocking" mirrors `maddu ci`: a consumer pins a
 // required set (maddu.json ci.requiredGates, or the source checkout's
@@ -70,7 +71,7 @@ export async function checkGatesBeforeDone(repoRoot, { force = false } = {}) {
 
     // emitEvents:false → the completion check writes NO GATE_RAN events (spine-
     // neutral; recording denials/gate-runs is a separate, deferred concern).
-    const res = await gatesLib.runGates(repoRoot, { emitEvents: false });
+    const res = await gatesLib.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot) });
     const runs = res.runs || [];
     // Blocking mirrors `maddu ci`: only pinned-required gates block, and a repo
     // with NO pinned profile blocks on nothing (ci is green there without
