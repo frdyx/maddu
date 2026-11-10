@@ -17,8 +17,8 @@
       "> thing you're shipping. When in doubt, build the real product feature."
     ],
     "intro": [
-      "See [`docs/hard-rules.md`](../docs/hard-rules.md) for full rationale and",
-      "[`docs/charter.md`](../docs/charter.md) for the stable charter. Summary (each",
+      "See [`docs/hard-rules.md`](./docs/hard-rules.md) for full rationale and",
+      "[`docs/charter.md`](./docs/charter.md) for the stable charter. Summary (each",
       "rule is about the **Máddu framework layer**):"
     ],
     "rules": [

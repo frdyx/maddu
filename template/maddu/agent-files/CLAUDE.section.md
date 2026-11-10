@@ -5,8 +5,15 @@ This repo uses **Máddu** — local-first agent orchestration. **Before doing an
 1. **Fresh session?** Run `./maddu/run orient` — the goal-anchored session-start
    briefing (success-condition progress + curated handoff). Then `./maddu/run brief`
    for the per-turn digest.
-2. Run `./maddu/run register` to register your session (idempotent on `MADDU_SESSION_ID`).
-3. Claim a lane before editing files: `./maddu/run lane claim --lane <id>`.
+2. Run `./maddu/run session register --focus "<why you are here>"` to register your session;
+   it prints your session id, the one `--session` takes (bare `register` takes no `--focus` and
+   emits `SESSION_AUTO_REGISTERED` instead of `SESSION_REGISTERED`).
+3. Claim a lane before editing files: `./maddu/run lane claim --lane <id>`. `--session` is
+   optional while yours is the only session in the repo: the bare form falls back to
+   `MADDU_SESSION_ID`, then to the active-session slot, which is whichever session registered
+   last. When two sessions share the repo, pass `--session <your id>` (or export
+   `MADDU_SESSION_ID`). Release the lane yourself when the work lands (`lane release`);
+   closing a session does not release its claims.
 4. End every meaningful unit of work with `./maddu/run slice-stop ...`.
 
 **Spawning sub-agents?** If you fan work out to your own sub-agents, make them
@@ -17,7 +24,7 @@ unlike headless `team spawn`, which is for API-keyed runtimes.)
 
 Full agent brief: [`MADDU.md`](./MADDU.md). Operator docs: `./maddu/run --help` or open the cockpit (`./maddu/run start`).
 
-<!-- GENERATED:hard-rules (source: template/maddu/agent-files/rules.json — edit there, run npm run generate) -->
+<!-- GENERATED:hard-rules (source: template/maddu/agent-files/rules.json in the frdyx/maddu checkout — edit there and run npm run generate; an install carries a copy at maddu/agent-files/rules.json and receives this block via maddu init / maddu upgrade) -->
 Hard rules (full text in `MADDU.md`) — **these govern the Máddu framework
 layer (`.maddu/` + `maddu/`), NOT the product you're building.** Your app may
 use any SDK / hosted backend / DB / token storage it needs (the repo-root
