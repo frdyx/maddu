@@ -4,7 +4,7 @@
 
 # Máddu
 
-### Your AI agents are temporary. The system that governs them shouldn't be.
+### Your AI agents are temporary. The record of what they did shouldn't be.
 
 **Máddu turns ephemeral agent work into a durable, repo-owned record you can inspect, replay, and challenge — so an agent's word never has to be taken on faith.** It's a local-first, files-only spine that any AI coding agent (Claude Code, Codex, or any CLI) plugs into to work as an **auditable team**: one agent per lane, risky changes held behind approvals, every slice checked by a gate. *Cooperative* means exactly that. The agent calls Máddu; Máddu never sits in the request path and never touches your keys. It runs as a small Node process with local-first, append-only files as the system of record: each approval, session, and slice is one line on disk. The durable, verifiable record is *how* the governance earns your trust, not what it sells.
 
@@ -23,7 +23,7 @@ npx github:frdyx/maddu init
 **No cloud. No database. No provider SDKs in your code.**
 Máddu spawns no models, stores no secrets, calls no clouds.
 
-[Homepage](https://maddu.frdyx.com) · [Quickstart](docs/01-getting-started.md) · [Use cases](#seven-ways-people-run-it) · [Why Máddu](#why-maddu) · [Slash commands](docs/22-slash-commands.md) · [Hard rules](docs/hard-rules.md)
+[Homepage](https://maddu.frdyx.com) · [Quickstart](docs/01-getting-started.md) · [Use cases](#eight-ways-people-run-it) · [Why Máddu](#why-maddu) · [Slash commands](docs/22-slash-commands.md) · [Hard rules](docs/hard-rules.md)
 
 </div>
 

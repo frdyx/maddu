@@ -11,6 +11,18 @@ narrative summary.
 
 ---
 
+## [v1.158.2] · 2026-12-02 · the record leads
+
+Documentation only. The README headline now leads with what Máddu is for: "Your
+AI agents are temporary. The record of what they did shouldn't be." It used to
+say "the system that governs them", which put governance ahead of verification
+and no longer matched the project site. The README's quick-nav "Use cases" link
+pointed at `#seven-ways-people-run-it`; the section has been "Eight ways people
+run it" since use case 8 was added, so the link went nowhere. It now points at
+`#eight-ways-people-run-it`. The `package.json` description drops "orchestration
+framework" for "the local-first, files-only record that verifies what your AI
+coding agents did". No code, event, gate, CLI or runtime behaviour change.
+
 ## [v1.158.1] · 2026-12-02 · docs say what ships
 
 Documentation only. An audit of the project site (maddu.frdyx.com) against
