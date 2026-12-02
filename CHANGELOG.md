@@ -11,6 +11,31 @@ narrative summary.
 
 ---
 
+## [v1.158.1] · 2026-12-02 · docs say what ships
+
+Documentation only. An audit of the project site (maddu.frdyx.com) against
+v1.158.0 found five places where the framework's own docs disagreed with the
+code they describe. No code, event, gate, CLI or runtime behaviour changes.
+
+- **`docs/58-embedded-runtime.md`**: the install line said `npm install maddu`,
+  which fails: the package isn't on the npm registry. It now says
+  `npm install github:frdyx/maddu` (or `npm pack` in a checkout, as before).
+- **`docs/charter.md`**: the lifecycle row said `bridges` "manages live agent
+  connections". It lists the Máddu bridges running on this device and can stop
+  them all (`list`, `kill-all`).
+- **`docs/capability-docs.json`**: `spine` pointed at `15-architecture.md` and
+  `import` at `27-transcript-import.md`. They now point at
+  `55-verify-replay.md` and `12-auth-and-imports.md`, where those verbs are
+  actually documented.
+- **`README.md`**: two places listed three default pipelines. Four ship: the
+  fourth is `plan-exec-verify-fix`.
+- **The v1.156.0 entry** (here and in `docs/audit/FIXED-IN.json`) referred to
+  internal, unreleased planning work by name. It now says what was found and
+  fixed, without those references. The facts and the test evidence are
+  unchanged.
+
+The `template/maddu/docs` mirrors carry the same edits.
+
 ## [v1.158.0] · 2026-11-13 · a worktree session's hooks and CLI use one state root
 
 Reported by a host project (eco, finding A7): in a Claude desktop worktree
@@ -112,10 +137,9 @@ rows), `event-operator-feedback` (new, 11 rows). Each new row failed on
 
 Secrets. `redactText` in `secret-scan.mjs` is the one redactor behind the spine
 write boundary, worker spawns, logs, blueprints, the state stores and the
-spine-sync secret scan. An independent refuter in the v2 Goalflow run (residual
-R4) found five common shapes it left in clear text, and the run had to patch its
-own copy. Operator decision D-030 fixes them at the source, so every surface
-gets them.
+spine-sync secret scan. An independent review found five common shapes it left
+in clear text. This release fixes them at the source, so every surface gets
+them.
 
 - **JWT** — three base64url segments, the first starting `eyJ` →
   `[REDACTED:jwt]`. The signature may be empty (an unsigned token).
