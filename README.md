@@ -124,7 +124,7 @@ Next step: open this repo in Claude Code or Codex CLI and type:
 
 That's it. The operator surface is **slash commands** — no flags to memorize, no CLI verbs to recall. Type a slash command (or just natural language — *"ship the login form"*, *"status"*, *"tokens"*) and the agent classifies your intent, dispatches the right action, and tells you which one it chose.
 
-For any non-trivial feature or fix, the agent reaches for a **pipeline** by default — `maddu pipeline run ship-a-feature "<goal>"` (plus `fix-a-bug` and `plan-and-delegate`) — walking one canonical flow: *orient → plan → coordinate → slice → test → review → land → account*.
+For any non-trivial feature or fix, the agent reaches for a **pipeline** by default — `maddu pipeline run ship-a-feature "<goal>"` (plus `fix-a-bug`, `plan-and-delegate` and `plan-exec-verify-fix`) — walking one canonical flow: *orient → plan → coordinate → slice → test → review → land → account*.
 
 > **Power users & CI:** the verbose CLI is always there — it's what the slash commands dispatch under the hood. `./maddu/run start`, `./maddu/run register`, `./maddu/run slice-stop "…"`. Full walkthrough → [docs/01-getting-started.md](docs/01-getting-started.md).
 
@@ -302,7 +302,7 @@ The spine is the foundation. This is what you actually get standing on top of it
 | 🗂️ **One bridge, every repo** | Mount N repos on one bridge; `/_all/*` fans out reads across all of them, each row tagged by workspace. Each repo's spine stays its own truth. | `/maddu-status` |
 | 🛰️ **Fleet view + staged upgrade** | See every Máddu install on your machine at a glance — version, liveness, how far behind — computed offline without running any of them. Then `fleet upgrade --plan` previews exactly what a delivery would change and which repos are safe to touch, and `--apply` delivers it: snapshot → upgrade → per-repo doctor, **halt-on-red**. | `maddu fleet` |
 | 💰 **Cost accounting** | Token and call rollup per session, day, runtime, and model — so you can see what your agents actually spent, with an opt-in `cost-budget` gate that WARNs when a session runs hot. `cost --usd` prices rows **only when provable** (v1.118.0): wire-reported and manifest-estimated dollars never merge, and unpriced rows say why. | `/maddu-cost` |
-| 🚦 **Default pipelines** | One canonical flow — orient → plan → coordinate → slice → test → review → land → account — as `ship-a-feature`, `fix-a-bug`, `plan-and-delegate`. | `/maddu-autopilot` |
+| 🚦 **Default pipelines** | One canonical flow — orient → plan → coordinate → slice → test → review → land → account — as `ship-a-feature`, `fix-a-bug`, `plan-and-delegate`, `plan-exec-verify-fix`. | `/maddu-autopilot` |
 | 🔬 **Insights + debt ledger** | See what's actually used vs merely defined, and keep a ledger of deliberate shortcuts — flagged when they have no upgrade trigger. | `/maddu-insights`, `/maddu-debt` |
 
 ### 🎛️ Zero learning curve

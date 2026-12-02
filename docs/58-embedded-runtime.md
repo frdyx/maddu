@@ -35,7 +35,7 @@ The runtime ships inside the existing `maddu` package as one subpath export
 (ADR-002). No separate package name is claimed.
 
 ```bash
-npm install maddu        # or: npm pack in a checkout → npm install ./maddu-<version>.tgz
+npm install github:frdyx/maddu   # not on the npm registry yet; or: npm pack in a checkout → npm install ./maddu-<version>.tgz
 ```
 
 ```js
