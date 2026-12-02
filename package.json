@@ -1,7 +1,7 @@
 {
   "name": "maddu",
-  "version": "1.158.1",
-  "description": "The Source of local truth — a files-only, local-first orchestration framework for AI agents inside any git repo.",
+  "version": "1.158.2",
+  "description": "The local-first, files-only record that verifies what your AI coding agents did, inside any git repo.",
   "type": "module",
   "bin": {
     "maddu": "./bin/maddu.mjs"

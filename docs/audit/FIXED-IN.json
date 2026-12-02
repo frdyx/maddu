@@ -660,5 +660,12 @@
     "fixed_in": "1.158.1",
     "consumer_impact": "Documentation only. `npm install github:frdyx/maddu` is the install line that works; the bridges charter row, the spine/import deep-dive links and the pipeline count now match the code. No code, event, gate or CLI change.",
     "ledger_ref": "branch docs/site-audit-framework-fixes off main (v1.158.0, a121d2f). Source: maddu-site content audit, 2026-12-02."
+  },
+  {
+    "symptom": "The README quick-nav \"Use cases\" link pointed at #seven-ways-people-run-it, but the section heading has read \"Eight ways people run it\" since use case 8 was added, so the link went nowhere. The README headline and the package.json description led with governance and orchestration rather than the verification the project is for.",
+    "area": "README.md (headline, quick-nav anchor) · package.json (description)",
+    "fixed_in": "1.158.2",
+    "consumer_impact": "Documentation only: the Use cases link lands on the section, and the headline and package description lead with the record that verifies agent work. No code, event, gate or CLI change.",
+    "ledger_ref": "branch docs/readme-verification-headline off main (v1.158.1, 26713dc). Source: maddu-site headline update, 2026-12-02."
   }
 ]
