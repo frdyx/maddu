@@ -667,5 +667,12 @@
     "fixed_in": "1.158.2",
     "consumer_impact": "Documentation only: the Use cases link lands on the section, and the headline and package description lead with the record that verifies agent work. No code, event, gate or CLI change.",
     "ledger_ref": "branch docs/readme-verification-headline off main (v1.158.1, 26713dc). Source: maddu-site headline update, 2026-12-02."
+  },
+  {
+    "symptom": "`maddu orient --no-verify` skipped every success condition and then printed \"all N verifiable success condition(s) met\", showed a pending close/release decision, and returned allMet:true and decisionPending:true in --json. Separately, the README and docs said the governance history comes with `git clone`, while `maddu init` git-ignores the event log and the maddu-state-untracked gate fails a repo that commits it.",
+    "area": "template/maddu/runtime/lib/success-eval.mjs (summarizeEvaluated: allMet requires every verifiable row to be met; skippedCount) · commands/orient.mjs (card, closing line, --json) · template/maddu/agent-files/commands/maddu-orient.md · scripts/test/success-eval.mjs · README.md · docs/{13-troubleshooting,15-architecture,45-category,hard-rules}.md · template/maddu/docs mirrors",
+    "fixed_in": "1.158.3",
+    "consumer_impact": "With --no-verify, orient --json now returns allMet:false (was true), and decisionPending is true only when the handoff itself flags a decision; a new additive skippedCount says how many conditions were not run. Text output says \"not checked\" instead of \"met\"/\"ready\". Runs that verify are unchanged, and no stored state was affected: --no-verify never wrote the success cache or a receipt. Docs no longer say a git clone carries the history; team sync is the opt-in way to share it.",
+    "ledger_ref": "branch claude/gifted-hertz-eb4768 off main (v1.158.2, 37162bb). scripts/test/success-eval.mjs red on 1.158.2 (30 pass / 10 fail), green after (40/0), with a positive control that a verified run still reports met."
   }
 ]

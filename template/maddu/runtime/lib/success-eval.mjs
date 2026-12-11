@@ -74,7 +74,12 @@ export function evalConditionFromResult(cond, res) {
 
 // The AGGREGATE formulas, extracted so the legacy spawn path and the acceptance
 // path compute progress from one function rather than two copies that drift.
-// Lifted out of `evalSuccess` unchanged in behavior.
+//
+// `allMet` is POSITIVE: every verifiable row reported 'met'. It used to be
+// "nothing is pending", which is also true of a run that checked nothing, so
+// `orient --no-verify` (every row 'skipped') printed "all N verifiable success
+// condition(s) met". A state this function does not know can't satisfy it
+// either. `skippedCount` lets a readout say "not checked" instead of "0 met".
 //
 // `verifiable` counts rows whose state is not 'unverifiable' rather than rows
 // carrying a `verify` string. On everything either producer emits those are the
@@ -87,12 +92,14 @@ export function summarizeEvaluated(evaluated) {
   const metCount = rows.filter((c) => c.state === 'met').length;
   const verifiable = rows.filter((c) => c.state !== 'unverifiable').length;
   const pendingCount = rows.filter((c) => c.state === 'pending').length;
-  const allMet = verifiable > 0 && pendingCount === 0;
-  return { evaluated: rows, metCount, verifiable, pendingCount, allMet };
+  const skippedCount = rows.filter((c) => c.state === 'skipped').length;
+  const allMet = verifiable > 0 && metCount === verifiable;
+  return { evaluated: rows, metCount, verifiable, pendingCount, skippedCount, allMet };
 }
 
 // Evaluate a goal's full success set → the same derivation orient computes.
-// runVerify=false returns every condition as 'skipped' without spawning.
+// runVerify=false returns every verifiable condition as 'skipped' without
+// spawning, and `allMet` is then false: nothing was checked.
 export function evalSuccess(goal, repoRoot, runVerify) {
   const success = Array.isArray(goal?.success) ? goal.success : [];
   return summarizeEvaluated(success.map((c) => evalCondition(c, repoRoot, runVerify)));
