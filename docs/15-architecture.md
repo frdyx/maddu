@@ -116,15 +116,15 @@ reduces to a property of files on disk:
 
 | Want | How files give it |
 |---|---|
-| Auditability | `cat`, `grep`, `git diff`. No specialized tooling. |
+| Auditability | `cat`, `grep`, `diff`. No specialized tooling. |
 | Backup | `cp -r .maddu/ /backup/`. Done. |
-| Portability | `git clone`. Done. |
+| Portability | Copy `.maddu/` along with the repo. A `git clone` alone doesn't bring the history: git ignores the event log by default. |
 | Recovery | Delete the broken projection. The spine rebuilds it. |
 | Sharing artifacts | Send a JSON file. Recipient runs `maddu import`. |
-| Versioning state | git tracks state changes alongside code. |
+| Sharing the history through git | Opt in with [team sync](49-team-sync.md); git then carries the event segments alongside the code. |
 | Multi-machine inspection | rsync the repo. No DB drivers. |
 
-No database — relational or otherwise — gives this set of properties without specialized tooling. SQLite gives you a single file but no usable `git diff`. The spine + projections approach gives you both.
+No database — relational or otherwise — gives this set of properties without specialized tooling. SQLite gives you a single file but no usable line-by-line `diff`. The spine + projections approach gives you both.
 
 ## Lane + session lifecycle
 
