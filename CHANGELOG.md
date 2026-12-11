@@ -13,7 +13,7 @@ narrative summary.
 
 ## [v1.158.3] · 2026-12-11 · unchecked is not met
 
-Two places where Máddu said more than it knew.
+Three places where Máddu said more than it knew.
 
 **`maddu orient --no-verify` reported success conditions as met when it had
 checked none.** The flag skips every condition, and orient then printed "all N
@@ -39,6 +39,15 @@ opt-in way to share it through git. Corrected in the README,
 `docs/45-category.md`, `docs/15-architecture.md`, `docs/hard-rules.md` and
 `docs/13-troubleshooting.md` (which advised restoring a missing segment from git
 history), and in the `template/maddu/docs` mirrors.
+
+**The README promised more checking than happens.** It said "an agent's word
+never has to be taken on faith" and "every slice checked by a gate". The threat
+model is narrower: Máddu is a cooperative record inside the repository's own
+authority, the only gate every slice-stop runs is a warn-level wording check,
+and relaxed mode doesn't require slice-stops at all. The README now says you can
+check what an agent claims against what was recorded, with work closed in slices
+with a recorded stop, and gates you run locally or in CI. `docs/45-category.md`
+and the builder diagram use the same wording.
 
 ## [v1.158.2] · 2026-12-02 · the record leads
 

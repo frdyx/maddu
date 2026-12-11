@@ -29,7 +29,7 @@ Four words, each load-bearing:
   Máddu is agent-agnostic by construction; the spine outlives every harness
   that writes to it.
 - **Governance** — not observation. Lanes hold exclusive ownership, approvals
-  hold risky changes, gates hold slices to a deterministic standard, and every
+  hold risky changes, gates check the work against deterministic rules, and every
   decision is one line on an append-only record you can `tail`.
 
 ## What it is, by contrast

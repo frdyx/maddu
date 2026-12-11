@@ -6,7 +6,7 @@
 
 ### Your AI agents are temporary. The record of what they did shouldn't be.
 
-**Máddu turns ephemeral agent work into a durable, repo-owned record you can inspect, replay, and challenge — so an agent's word never has to be taken on faith.** It's a local-first, files-only spine that any AI coding agent (Claude Code, Codex, or any CLI) plugs into to work as an **auditable team**: one agent per lane, risky changes held behind approvals, every slice checked by a gate. *Cooperative* means exactly that. The agent calls Máddu; Máddu never sits in the request path and never touches your keys. It runs as a small Node process with local-first, append-only files as the system of record: each approval, session, and slice is one line on disk. The durable, verifiable record is *how* the governance earns your trust, not what it sells.
+**Máddu turns ephemeral agent work into a durable, repo-owned record you can inspect, replay, and challenge — so you can check what an agent claims against what was recorded.** It's a local-first, files-only spine that any AI coding agent (Claude Code, Codex, or any CLI) plugs into to work as an **auditable team**: one agent per lane, risky changes held behind approvals, work closed in slices with a recorded stop, and gates you run locally or in CI. *Cooperative* means exactly that. The agent calls Máddu; Máddu never sits in the request path and never touches your keys. It runs as a small Node process with local-first, append-only files as the system of record: each approval, session, and slice is one line on disk. The durable, verifiable record is *how* the governance earns your trust, not what it sells.
 
 *New to AI agents?* They're terminal tools that write and change code for you. Máddu is the layer underneath them that puts their work **on a record**: one agent per lane, sensitive changes waiting on your approval, recorded steps replayable and checkable, instead of a black box that vanishes when the session closes.
 
@@ -186,7 +186,7 @@ npx github:frdyx/maddu init && maddu hooks install    # once
 maddu orient                                          # morning: the timeline, not a 100k-line transcript
 ```
 
-<picture><img alt="The independent app builder — one request runs the pipeline, every stage lands events on the spine, gates check each slice, the morning review reads the record" src="docs/images/use-case-builder.svg" width="920"></picture>
+<picture><img alt="The independent app builder — one request runs the pipeline, every stage lands events on the spine, gates check the work, the morning review reads the record" src="docs/images/use-case-builder.svg" width="920"></picture>
 
 Overnight autonomous runs become reviewable: pre-compaction checkpoints mark what survived context loss, the focus instrument tags each turn toward/lateral/away from your declared goal, and the morning is a ten-minute skim of slice-stops with gate badges — not an archaeology dig.
 
