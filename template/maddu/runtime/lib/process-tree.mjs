@@ -144,25 +144,37 @@ function kinship(e, members, list, groupId, groupHeld) {
       if (parentNow?.key && e.order >= parentNow.order) continue;
       unsure = true;
     } else if (!parentNow || parentNow.key === null) {
-      unsure = true; // reparenting was in progress; the next listing settles it
+      unsure = true; // its parent went away while we were listing
     }
   }
   return unsure ? 'unsure' : 'no';
 }
 
+// /proc mounted with hidepid=2 omits other users' processes entirely, so on Linux
+// a pid missing from the listing may still exist. Signal 0 tells: EPERM means it
+// does. (Success is a zombie, which the listing leaves out on purpose.)
+function addHidden(list, pids, probe) {
+  if (process.platform !== 'linux') return;
+  for (const pid of pids) {
+    if (list.has(pid)) continue;
+    try { probe(pid); } catch (e) { if (e.code === 'EPERM') list.set(pid, { pid, key: null }); }
+  }
+}
+
 const idOf = (e) => `${e.pid}/${e.key}`;
 
-// Add every descendant of a known member; return the entries we are unsure of.
+// Add every descendant of a known member; return those we are unsure of, as
+// Map<pid, key>.
 function expand(members, list, groupId) {
   const groupHeld = groupId != null && [...list.values()].some((e) => e.pgid === groupId && members.has(idOf(e)));
   for (;;) {
-    const unsure = [];
+    const unsure = new Map();
     let grew = false;
     for (const e of list.values()) {
       if (e.key === null || members.has(idOf(e))) continue;
       const k = kinship(e, members, list, groupId, groupHeld);
       if (k === 'ours') { members.set(idOf(e), { ...e }); grew = true; }
-      else if (k === 'unsure') unsure.push(e.pid);
+      else if (k === 'unsure') unsure.set(e.pid, e.key);
     }
     if (!grew) return unsure;
   }
@@ -176,6 +188,7 @@ function expand(members, list, groupId) {
 export async function stopTree(pid, proc, opts = {}) {
   const list = opts.list || listProcesses;
   const signal = opts.signal || ((p, s) => process.kill(p, s));
+  const probe = opts.probe || ((p) => process.kill(p, 0));
   const deadline = Date.now() + (opts.deadlineMs ?? DEFAULT_DEADLINE_MS);
   const refuse = (code, detail) => ({ status: 'refused', code, detail });
 
@@ -187,6 +200,7 @@ export async function stopTree(pid, proc, opts = {}) {
   }
   let now = await list();
   if (!now) return refuse('cannot-list-processes', 'The running processes could not be listed, so nothing was signalled.');
+  addHidden(now, [pid], probe);
 
   const groupId = proc.group && process.platform !== 'win32' ? pid : null;
   const root = now.get(pid);
@@ -222,7 +236,17 @@ export async function stopTree(pid, proc, opts = {}) {
   const look = async () => {
     const next = await list();
     fresh = !!next;
-    if (fresh) { now = next; unsure = expand(members, now, groupId); }
+    if (!fresh) return;
+    now = next;
+    addHidden(now, [...[...members.values()].map((m) => m.pid), ...unsure.keys()], probe);
+    const doubted = unsure;
+    unsure = expand(members, now, groupId);
+    // A doubt ends when the process is gone or proves to be ours, not when it
+    // becomes unreadable or changes parent.
+    for (const [p, key] of doubted) {
+      const e = now.get(p);
+      if (e && (e.key === null || e.key === key) && !members.has(idOf({ pid: p, key }))) unsure.set(p, key);
+    }
   };
 
   // Freeze first where the OS allows it, so nothing can fork between the
@@ -239,7 +263,7 @@ export async function stopTree(pid, proc, opts = {}) {
     if (fresh) send(alive(), 'SIGKILL');
     await sleep(POLL_MS);
     await look();
-    const open = fresh ? [...new Set([...unreadable(), ...unsure])] : [];
+    const open = fresh ? [...new Set([...unreadable(), ...unsure.keys()])] : [];
     if (fresh && !alive().length && !open.length) return { status: 'stopped', stopped: members.size };
     if (Date.now() < deadline) continue;
 

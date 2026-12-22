@@ -181,6 +181,8 @@ try {
     const put = (type, id, data = {}) => spine.append(repo, { type, actor: null, lane: null, data: { id, ...data } });
     await claim('wrk_partial', {});
     await killWorker(repo, 'wrk_partial', { stop: survivor });
+    await killWorker(repo, 'wrk_partial', { stop: async () => ({ status: 'refused', code: 'cannot-list-processes', detail: 'x' }) });
+    ok('a refused retry does not replace the failure', (await worker('wrk_partial')).killFailed?.code === 'still-running');
     await put('WORKER_EXITED', 'wrk_partial', { exitCode: 1 });
     let w = await worker('wrk_partial');
     ok('main process exits after a partial kill: the failure stays', w.status === 'exited' && w.killFailed?.code === 'still-running', JSON.stringify(w.killFailed));
@@ -225,9 +227,12 @@ try {
     const win = process.platform === 'win32';
     const e = (pid, ppid, order, pgid = 9) => [pid, { pid, ppid, pgid, key: `k${pid}.${order}`, order }];
     const proc = { host: hostname(), platform: process.platform, group: false, launchedFrom: 1000, launchedTo: 1000, start: 'k100.1000' };
+    // The synthetic pids may exist for real on this machine: never ask the OS.
+    const gone = () => { throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }); };
+    const denied = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
     const later = () => Date.now() + 60000; // certainly after any signal we sent
     // `list(n, table)` may replace the nth listing (from 1); undefined keeps it.
-    const simulate = async (table, { onKill = () => {}, onStop = () => {}, list = () => undefined, group = false } = {}) => {
+    const simulate = async (table, { onKill = () => {}, onStop = () => {}, list = () => undefined, group = false, probe = gone } = {}) => {
       const killed = [];
       let n = 0;
       const r = await stopTree(100, { ...proc, group }, {
@@ -236,6 +241,7 @@ try {
           if (s === 'SIGSTOP') return onStop(p, table);
           killed.push(p); table.delete(p); onKill(p, table);
         },
+        probe,
         deadlineMs: 1200,
       });
       return { r, killed, sum: `${r.status}/${r.code || '-'} killed ${killed.join()}` };
@@ -253,7 +259,27 @@ try {
     ok('tree: a process whose parent pid was ours but may have been reused is not signalled, and the kill is not confirmed',
       d.r.status === 'failed' && d.r.code === 'cannot-confirm' && d.killed.join() === '100' && d.r.remaining?.join() === '105', d.sum);
 
+    {
+      // Uncertain in one listing, unreadable in every later one.
+      let seen = 0;
+      const u = await simulate(new Map([e(100, 1, 1000)]), {
+        onKill: (p, t) => { if (p === 100) t.set(...e(105, 100, later())); },
+        list: (n, t) => (t.has(105) && ++seen > 1 ? new Map([...t, [105, { pid: 105, key: null }]]) : undefined),
+      });
+      ok('tree: an uncertain process that becomes unreadable still blocks confirmation',
+        u.r.code === 'cannot-confirm' && u.killed.join() === '100' && u.r.remaining?.join() === '105', u.sum);
+    }
     if (!win) {
+      let seen = 0;
+      const o = await simulate(new Map([e(100, 1, 1000)]), {
+        onKill: (p, t) => { if (p === 100) t.set(...e(105, 100, later())); },
+        list: (n, t) => { if (t.has(105) && ++seen > 1) t.set(105, { ...t.get(105), ppid: 1 }); return undefined; },
+      });
+      ok('tree: so does one that is reparented', o.r.code === 'cannot-confirm' && o.killed.join() === '100', o.sum);
+      const h0 = await simulate(new Map([e(1, 0, 1)]), { probe: denied });
+      ok('worker hidden from the listing: refused, not "already ended"', h0.r.status === 'refused' && !h0.killed.length, h0.sum);
+      const h1 = await simulate(new Map([e(100, 1, 1000)]), { probe: denied });
+      ok('worker hidden during the kill: not confirmed', h1.r.code === 'cannot-confirm', h1.sum);
       const g = await simulate(new Map([e(100, 1, 1000, 100), e(107, 1, 2000, 100)]), { group: true });
       ok('group: a reparented member of the worker\'s group is stopped', g.r.status === 'stopped' && g.killed.sort().join() === '100,107', g.sum);
       const h = await simulate(new Map([e(100, 1, 1000, 100)]), { group: true, onKill: (p, t) => { if (p === 100) { t.set(...e(100, 1, later(), 100)); t.set(...e(108, 1, later(), 100)); } } });
@@ -275,7 +301,7 @@ try {
       const failFrom = win ? 2 : 3;
       const r = await stopTree(100, proc, {
         list: async () => (++n >= failFrom ? null : new Map(table)),
-        signal: (p, s) => { if (s === 'SIGKILL') sent++; }, deadlineMs: 800,
+        signal: (p, s) => { if (s === 'SIGKILL') sent++; }, probe: gone, deadlineMs: 800,
       });
       ok('no second signal without a fresh listing', sent === 1 && r.code === 'cannot-confirm', `${sent} signals, ${r.code}`);
     }

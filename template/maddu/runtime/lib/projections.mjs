@@ -422,7 +422,8 @@ export async function project(repoRoot) {
       }
       case 'WORKER_KILL_FAILED': {
         const w = workers.get(ev.data.id);
-        if (w) w.killFailed = { at: ev.ts, code: ev.data.code || null, detail: ev.data.detail || null, unresolved: ev.data.unresolved === true };
+        // A refused retry says nothing about processes an earlier kill left.
+        if (w && (ev.data.unresolved === true || !w.killFailed?.unresolved)) w.killFailed = { at: ev.ts, code: ev.data.code || null, detail: ev.data.detail || null, unresolved: ev.data.unresolved === true };
         break;
       }
       case 'WORKER_DISMISSED': {
