@@ -20,6 +20,7 @@ import { append, EVENT_TYPES, genWorkerId, normalizeParentId, isRefId } from './
 import { readWorkerEnvConfig, filterEnvForWorker } from './worker-env.mjs';
 import { redactSpawn, redactLeaves } from './secret-scan.mjs';
 import { isValidAuthority } from './pricing.mjs';
+import { captureProc } from './process-tree.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -773,7 +774,7 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   else if (!isRefId(env.MADDU_SESSION_ID)) delete env.MADDU_SESSION_ID;
   if (opts.lane) env.MADDU_LANE = opts.lane;
 
-  let child, pid = null, error = null;
+  let child, pid = null, proc = null, error = null;
   // v0.19 Phase 1 — if the descriptor opts in to a wrapper, spawn:
   //   node <wrapper-script> <real-binary> [args...]
   // The wrapper tees stdout transparently to the same log fd while
@@ -802,10 +803,13 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   const taskStdin = (typeof opts.task === 'string' && opts.task.length > 0) ? opts.task : null;
   let exitPromise = null;
   try {
+    const launchFrom = Date.now();
     child = spawn(spawnBinary, spawnArgs, {
       cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', logFh.fd, logFh.fd], detached: !waitForExit, shell: useShell
     });
     pid = child.pid;
+    // Launch record, so a later `worker kill` can prove the pid is still ours.
+    proc = captureProc(pid, { from: launchFrom, to: Date.now(), group: !waitForExit });
     // Feed the task to stdin then close it, so the worker can start. Guard
     // against EPIPE if the process exits before reading.
     if (taskStdin && child.stdin) {
@@ -842,7 +846,7 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
     type: EVENT_TYPES.WORKER_SPAWNED,
     actor: effectiveSession,
     lane: opts.lane || null,
-    data: { id: workerId, command: spawnRec.command, args: spawnRec.args, pid, runtime: name, log: logPath, sessionId: effectiveSession, wrapper: wrapperPath ? (r.wrapper || 'custom') : null, modelHint: resolvedHint || null, stage: opts.stage || null, error }
+    data: { id: workerId, command: spawnRec.command, args: spawnRec.args, pid, runtime: name, log: logPath, sessionId: effectiveSession, wrapper: wrapperPath ? (r.wrapper || 'custom') : null, modelHint: resolvedHint || null, stage: opts.stage || null, error, proc }
   });
   // v1.2.0 Phase 2 — WORKER_ENV_FILTERED event records what was allowed
   // and denied for this spawn. Denied list is KEYS ONLY — never values —

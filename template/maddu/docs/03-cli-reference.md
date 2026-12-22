@@ -604,11 +604,26 @@ $ maddu worker list
 $ maddu worker register --session <sid> [--lane <id>] --command "<cmd>" [--pid N] [--args a,b]
 $ maddu worker heartbeat <id> [--focus "<f>"] [--session <sid>]
 $ maddu worker exit <id> [--code N]
-$ maddu worker kill <id> [--reason "<r>"] [--by <sid>]
+$ maddu worker kill <id> [--reason "<r>"] [--by <sid>]      # stops the process
+$ maddu worker dismiss <id> [--reason "<r>"] [--by <sid>]   # record only
 $ maddu worker show <id>
 ```
 
 A worker silent for >15 s appears as `stuck` at read time — no event needed.
+
+**`worker kill`** stops the worker's process and the child processes it can find, checks that they are gone, and only then says `killed`. It ends them at once, without giving them time to save.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Stopped, or already ended |
+| 1 | A stop signal was sent, but the result is not confirmed. Treat the worker as still running |
+| 3 | Refused; nothing was stopped. The message says why |
+
+It refuses when it cannot be sure the process is the right one: workers added with `worker register`, workers started before this version, workers from another machine, and pids that now belong to another process. It also refuses to run from inside the worker it would stop. In those cases, check the recorded pid and stop the process yourself.
+
+This is a stop button, not a sandbox: a child process that has detached itself from the worker may keep running.
+
+**`worker dismiss`** only clears a worker from the running and stuck counts. It does not stop anything. If the worker sends another heartbeat, `worker list`, `worker show` and the cockpit show a warning.
 
 ## `maddu help` *(v0.18)*
 

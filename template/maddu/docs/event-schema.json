@@ -3,7 +3,7 @@
   "$id": "https://github.com/frdyx/maddu/blob/main/docs/event-schema.json",
   "title": "Máddu spine event",
   "description": "The published contract for a single append-only spine event. Generated from template/maddu/runtime/lib/event-schema.mjs — do not edit by hand. Data fields are typed when present; the payload is open (extra keys are valid, additive-only within a MAJOR).",
-  "x-contractVersion": "1.23.0",
+  "x-contractVersion": "1.24.0",
   "type": "object",
   "required": [
     "v",
@@ -59,7 +59,10 @@
         "WORKER_SPAWNED",
         "WORKER_HEARTBEAT",
         "WORKER_EXITED",
+        "WORKER_KILL_REQUESTED",
         "WORKER_KILLED",
+        "WORKER_KILL_FAILED",
+        "WORKER_DISMISSED",
         "RUNTIME_REGISTERED",
         "RUNTIME_DETECTED",
         "RUNTIME_REMOVED",
@@ -1183,6 +1186,12 @@
                   "string",
                   "null"
                 ]
+              },
+              "proc": {
+                "type": [
+                  "object",
+                  "null"
+                ]
               }
             }
           }
@@ -1260,6 +1269,41 @@
       "if": {
         "properties": {
           "type": {
+            "const": "WORKER_KILL_REQUESTED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "description": "Someone asked for a worker's process to be stopped; written before any signal is sent.",
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "pid": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
             "const": "WORKER_KILLED"
           }
         }
@@ -1267,7 +1311,7 @@
       "then": {
         "properties": {
           "data": {
-            "description": "A worker subprocess was killed.",
+            "description": "A worker's process and its known descendants were stopped and seen to be gone (confirmed: true). Without confirmed, an older record that proves nothing about the process.",
             "type": "object",
             "additionalProperties": true,
             "properties": {
@@ -1279,6 +1323,79 @@
                   "string",
                   "null"
                 ]
+              },
+              "confirmed": {
+                "type": "boolean"
+              },
+              "processes": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "WORKER_KILL_FAILED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "description": "A worker kill was refused or could not be confirmed; the process may still be running.",
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "unresolved": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "WORKER_DISMISSED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "description": "A worker was cleared from the running and stuck counts without stopping anything.",
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "processGone": {
+                "type": "boolean"
               }
             }
           }
