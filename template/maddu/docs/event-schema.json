@@ -1267,7 +1267,7 @@
       "then": {
         "properties": {
           "data": {
-            "description": "A worker subprocess was killed.",
+            "description": "A worker was marked as killed in the record; Máddu did not stop the process.",
             "type": "object",
             "additionalProperties": true,
             "properties": {

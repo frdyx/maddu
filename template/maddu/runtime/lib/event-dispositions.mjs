@@ -48,7 +48,7 @@ export const EVENT_DISPOSITIONS = {
   WORKER_SPAWNED: { disp: 'active' },
   WORKER_HEARTBEAT: { disp: 'dormant', reason: "real-worker lifecycle; fires only when a worker subprocess runs" },
   WORKER_EXITED: { disp: 'active' },
-  WORKER_KILLED: { disp: 'dormant', reason: "real-worker lifecycle; fires only when a worker is killed" },
+  WORKER_KILLED: { disp: 'dormant', reason: "real-worker lifecycle; fires only when a worker is marked as killed (record only)" },
   RUNTIME_REGISTERED: { disp: 'active' },
   RUNTIME_DETECTED: { disp: 'dormant', reason: "fires only on runtime auto-detection" },
   RUNTIME_REMOVED: { disp: 'active' },

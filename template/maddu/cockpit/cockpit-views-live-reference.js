@@ -267,7 +267,7 @@ export function renderDashboard(ctx) {
           { label: 'running', value: wCounts.running, tone: 'ok' },
           { label: 'stuck',   value: wCounts.stuck,   tone: 'danger' },
           { label: 'exited',  value: wCounts.exited,  tone: 'neutral' },
-          { label: 'killed',  value: wCounts.killed,  tone: 'warn' }
+          { label: 'marked killed',  value: wCounts.killed,  tone: 'warn' }
         ], { centerLabel: w.length === 1 ? 'worker' : 'workers' });
         workersPanel.replaceChild(workersDonut, workersPanel.lastChild);
       } else {

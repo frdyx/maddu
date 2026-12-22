@@ -45,9 +45,11 @@ Re-run `maddu doctor` to confirm.
 
 ## Stuck worker banner won't clear
 
-A worker that hasn't heartbeat for >15 s appears as `stuck` in the cockpit. Two ways to clear:
+A worker that hasn't heartbeat for >15 s appears as `stuck` in the cockpit. Neither way below stops the process: they only mark the worker as killed. If it may still be running, stop it yourself first (`maddu worker show <id>` prints the recorded pid; check that it still belongs to the worker).
 
-1. Kill via the slash composer:
+Two ways to clear the banner:
+
+1. Via the slash composer:
    ```
    /kill wkr_2026...
    ```

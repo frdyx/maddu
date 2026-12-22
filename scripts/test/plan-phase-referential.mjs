@@ -30,7 +30,7 @@
 //
 // Exit codes: 0 = OK, 1 = assertion failed, 2 = harness error.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -276,6 +276,25 @@ async function main() {
       ok('twins: heartbeat AFTER exit → exit 3 (fold would discard it)', dead.status === 3, `status ${dead.status}`);
       ok('twins: refusal explains the terminal status', /is exited/.test(dead.stderr || ''), (dead.stderr || '').slice(0, 80));
       ok('twins: no heartbeat appended for the terminal worker', await countEvents(repo, 'WORKER_HEARTBEAT') === beats);
+
+      // `worker kill` is record-only. Pin the wording to the behaviour with a
+      // REAL process: it survives, and the output must not claim otherwise.
+      const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+      try {
+        const kr = run(['worker', 'register', '--session', sid, '--command', 'sleeper', '--pid', String(sleeper.pid)], repo);
+        const kid = (/wrk_[0-9a-z_]+/.exec(kr.stdout || '') || [])[0];
+        const k = run(['worker', 'kill', kid], repo);
+        ok('kill: exits 0 and records one event', k.status === 0 && await countEvents(repo, 'WORKER_KILLED') === 1, `status ${k.status}`);
+        let alive = true;
+        try { process.kill(sleeper.pid, 0); } catch { alive = false; }
+        ok('kill: the process is still running (record-only)', alive);
+        ok('kill: output says the process was not stopped', /process not stopped/.test(k.stdout || ''), (k.stdout || '').trim());
+        ok('kill: output names the recorded pid', (k.stdout || '').includes(`pid: ${sleeper.pid}`), (k.stdout || '').trim());
+        const show = run(['worker', 'show', kid], repo).stdout || '';
+        ok('kill: show says marked, not exited', /marked killed:.*process not stopped/.test(show) && !/exited:/.test(show), show.trim());
+      } finally {
+        sleeper.kill();
+      }
     }
 
     await rm(repo, { recursive: true, force: true });

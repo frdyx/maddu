@@ -59,7 +59,7 @@ async function assertWorkerRef(projections, repoRoot, id, { requireLive = false 
     process.exit(3);
   }
   if (requireLive && !LIVE_STATUSES.has(w.status)) {
-    console.error(`worker ${id} is ${w.status} — a heartbeat would not be recorded`);
+    console.error(`worker ${id} is ${w.status === 'killed' ? 'marked as killed' : w.status} — a heartbeat would not be recorded`);
     process.exit(3);
   }
   return w;
@@ -87,7 +87,7 @@ export default async function worker(argv) {
     for (const status of order) {
       const list = byStatus.get(status);
       if (!list || list.length === 0) continue;
-      console.log(`\n  ${colorFor(status)}${status.toUpperCase().padEnd(8)}${ANSI.reset}  (${list.length})`);
+      console.log(`\n  ${colorFor(status)}${status.toUpperCase().padEnd(8)}${ANSI.reset}  (${list.length})${status === 'killed' ? `  ${ANSI.dim}marked only; process not stopped by Máddu${ANSI.reset}` : ''}`);
       for (const w of list) {
         const cmd = (w.command || '—').slice(0, 50);
         console.log(`    ${w.id}  ${ANSI.dim}pid:${w.pid || '—'}${ANSI.reset}  ${cmd}`);
@@ -172,18 +172,23 @@ export default async function worker(argv) {
     return;
   }
 
+  // `kill` is record-only: it appends WORKER_KILLED and never signals the
+  // process. The output must say so — an operator reaching for this in an
+  // emergency must not be told that a running agent has stopped.
   if (sub === 'kill') {
     const id = rest[0];
     if (!id) { console.error('usage: maddu worker kill <id>'); process.exit(2); }
     const { flags } = parseFlags(rest.slice(1));
-    await assertWorkerRef(projections, repoRoot, id);
+    const w = await assertWorkerRef(projections, repoRoot, id);
     await spine.append(repoRoot, {
       type: spine.EVENT_TYPES.WORKER_KILLED,
       actor: flags.by || null,
       lane: null,
       data: { id, reason: flags.reason || null }
     });
-    console.log(`${ANSI.fail}killed${ANSI.reset}  ${id}`);
+    console.log(`${ANSI.warn}marked as killed (process not stopped)${ANSI.reset}  ${id}`);
+    if (w.pid) console.log(`  Recorded pid: ${w.pid}. Process ids get reused, so check what it is before you stop it.`);
+    else console.log('  No pid was recorded for this worker.');
     return;
   }
 
@@ -202,8 +207,9 @@ export default async function worker(argv) {
     console.log(`  started:        ${fmt(w.startedAt)}`);
     console.log(`  last heartbeat: ${fmt(w.lastHeartbeat)}  ${ANSI.dim}(age: ${fmtAge(w.ageMs || 0)})${ANSI.reset}`);
     if (w.focus)    console.log(`  focus:          ${w.focus}`);
-    if (w.exitedAt) console.log(`  exited:         ${fmt(w.exitedAt)}  code: ${w.exitCode}`);
-    if (w.killedBy) console.log(`  killed by:      ${w.killedBy}`);
+    if (w.status === 'killed') console.log(`  marked killed:  ${fmt(w.exitedAt)}  (process not stopped by Máddu)`);
+    else if (w.exitedAt) console.log(`  exited:         ${fmt(w.exitedAt)}  code: ${w.exitCode}`);
+    if (w.killedBy) console.log(`  marked by:      ${w.killedBy}`);
     return;
   }
 

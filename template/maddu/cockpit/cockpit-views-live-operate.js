@@ -187,7 +187,7 @@ export function renderSwarm(ctx) {
         { label: 'running', value: wCounts.running, tone: 'ok' },
         { label: 'stuck',   value: wCounts.stuck,   tone: 'danger' },
         { label: 'exited',  value: wCounts.exited,  tone: 'neutral' },
-        { label: 'killed',  value: wCounts.killed,  tone: 'warn' }
+        { label: 'marked killed',  value: wCounts.killed,  tone: 'warn' }
       ], { centerLabel: ws.length === 1 ? 'worker' : 'workers' }));
       summary.appendChild(statusGrid([
         { value: (proj.activeSessions || []).length, label: 'Active sessions', tone: 'accent' },

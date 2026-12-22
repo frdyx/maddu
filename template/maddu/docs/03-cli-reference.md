@@ -610,6 +610,8 @@ $ maddu worker show <id>
 
 A worker silent for >15 s appears as `stuck` at read time — no event needed.
 
+**`worker kill` does not stop the process.** It marks the worker as killed in the record, which clears the stuck banner. Later heartbeats from that worker are ignored, so a process that is still running no longer appears as running. Stop the process yourself first. `maddu worker show <id>` prints the recorded pid; check that it still belongs to the worker, because process ids get reused.
+
 ## `maddu help` *(v0.18)*
 
 Interactive discovery guide for `/maddu-*` slash commands.

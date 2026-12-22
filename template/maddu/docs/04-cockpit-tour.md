@@ -15,7 +15,7 @@ The shell shows in every route:
 - **Approvals badge** — open approvals count.
 - **Mailbox badge** — total unread across all lanes.
 - **Tasks badge** — open tasks.
-- **Stuck banner** — appears when any worker is silent >15 s. Dismiss via `/kill <workerId>` in the composer or `maddu worker kill <id>`.
+- **Stuck banner** — appears when any worker is silent >15 s. Dismiss via `/kill <workerId>` in the composer or `maddu worker kill <id>`. Both only mark the worker as killed; neither stops the process.
 - **Slash-command composer** — bottom of every route. Type `/` to see commands: `/resume`, `/steer`, `/goal`, `/rollback`, `/stop`, `/usage`, `/skills`, `/runtime`, `/approve`, `/kill`.
 - **`?` keyboard shortcut** — opens the Docs popup, which renders every page under `docs/` via `/bridge/docs`.
 

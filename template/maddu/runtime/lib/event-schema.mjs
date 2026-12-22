@@ -338,7 +338,7 @@ export const EVENT_SCHEMA = {
   WORKER_SPAWNED: { summary: "A sub-worker subprocess was launched.", data: { id: 'string', args: 'array', command: 'string|null', error: 'string|null', log: 'string', modelHint: 'string|null', pid: 'number|null', runtime: 'string', sessionId: 'string|null', stage: 'string|null', wrapper: 'string|null' } },
   WORKER_HEARTBEAT: { summary: "A running worker reported it is still alive.", data: { focus: 'string|null', id: 'string' } },
   WORKER_EXITED: { summary: "A worker subprocess exited on its own.", data: { id: 'string', exitCode: 'number', reason: 'string', runtime: 'string', sessionId: 'string|null' } },
-  WORKER_KILLED: { summary: "A worker subprocess was killed.", data: { id: 'string', reason: 'string|null' } },
+  WORKER_KILLED: { summary: "A worker was marked as killed in the record; Máddu did not stop the process.", data: { id: 'string', reason: 'string|null' } },
   RUNTIME_REGISTERED: { summary: "A runtime adapter was registered.", data: { binary: 'string', displayName: 'string', name: 'string', version: 'string|null' } },
   RUNTIME_DETECTED: { summary: "A runtime binary was auto-detected on the host.", data: { exitCode: 'number', name: 'string', ok: 'boolean', version: 'string|null' } },
   RUNTIME_REMOVED: { summary: "A runtime adapter was removed.", data: { name: 'string' } },
