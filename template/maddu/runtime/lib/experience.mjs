@@ -59,7 +59,10 @@ const TYPE_MAP = {
   TOOL_REFUSED:            { role: 'action',      kind: 'tool' },
   WORKER_SPAWNED:          { role: 'action',      kind: 'worker' },
   WORKER_EXITED:           { role: 'action',      kind: 'worker' },
+  WORKER_KILL_REQUESTED:   { role: 'action',      kind: 'worker' },
   WORKER_KILLED:           { role: 'action',      kind: 'worker' },
+  WORKER_KILL_FAILED:      { role: 'action',      kind: 'worker' },
+  WORKER_DISMISSED:        { role: 'action',      kind: 'worker' },
   WORKER_ENV_FILTERED:     { role: 'action',      kind: 'worker' },
   MAILBOX_SENT:            { role: 'action',      kind: 'other' },
 
@@ -124,7 +127,10 @@ function actionAxis(ev) {
       // command/args redacted at the write boundary (#220).
       return { tool: d.runtime ?? null, argv: d.command != null ? [d.command, ...(Array.isArray(d.args) ? d.args.map(String) : [])] : null, mode: 'worker' };
     case 'WORKER_EXITED':
+    case 'WORKER_KILL_REQUESTED':
     case 'WORKER_KILLED':
+    case 'WORKER_KILL_FAILED':
+    case 'WORKER_DISMISSED':
     case 'WORKER_ENV_FILTERED':
       return { tool: d.runtime ?? null, argv: null, mode: 'worker' };
     case 'MAILBOX_SENT':

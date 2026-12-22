@@ -3,7 +3,7 @@
 <!-- GENERATED FILE — do not edit. Source: template/maddu/runtime/lib/event-schema.mjs.
      Regenerate: `node scripts/generate.mjs`. Policed by the `generated-artifacts-current` gate. -->
 
-**Contract version:** `1.23.0` · **Event types:** 197
+**Contract version:** `1.24.0` · **Event types:** 200
 
 The spine is an append-only NDJSON event log. Every event shares one envelope;
 each `type` constrains its `data` payload. Data fields are **typed when present**
@@ -34,7 +34,7 @@ The contract version (`EVENT_CONTRACT_VERSION`) moves by:
 - **MINOR** — add an event type, or add a listed field to an existing type.
 - **PATCH** — summary/wording only; no shape change.
 
-## Events (197)
+## Events (200)
 
 | Event | Summary | Data fields |
 | --- | --- | --- |
@@ -66,10 +66,13 @@ The contract version (`EVENT_CONTRACT_VERSION`) moves by:
 | `SKILL_UPDATED` | An existing skill was edited. | `source: string?` |
 | `SKILL_DELETED` | A skill was removed from the gallery. | `id: string` |
 | `SKILL_APPLIED` | A skill body was applied during a session. | `id: string`, `sessionId: string`, `title: string` |
-| `WORKER_SPAWNED` | A sub-worker subprocess was launched. | `id: string`, `args: array`, `command: string\|null`, `error: string\|null`, `log: string`, `modelHint: string\|null`, `pid: number\|null`, `runtime: string`, `sessionId: string\|null`, `stage: string\|null`, `wrapper: string\|null` |
+| `WORKER_SPAWNED` | A sub-worker subprocess was launched. | `id: string`, `args: array`, `command: string\|null`, `error: string\|null`, `log: string`, `modelHint: string\|null`, `pid: number\|null`, `runtime: string`, `sessionId: string\|null`, `stage: string\|null`, `wrapper: string\|null`, `proc: object\|null?` |
 | `WORKER_HEARTBEAT` | A running worker reported it is still alive. | `focus: string\|null`, `id: string` |
 | `WORKER_EXITED` | A worker subprocess exited on its own. | `id: string`, `exitCode: number`, `reason: string`, `runtime: string`, `sessionId: string\|null` |
-| `WORKER_KILLED` | A worker was marked as killed in the record; Máddu did not stop the process. | `id: string`, `reason: string\|null` |
+| `WORKER_KILL_REQUESTED` | Someone asked for a worker's process to be stopped; written before any signal is sent. | `id: string`, `pid: number\|null`, `reason: string\|null` |
+| `WORKER_KILLED` | A worker's process and its known descendants were stopped and seen to be gone (confirmed: true). Without confirmed, an older record that proves nothing about the process. | `id: string`, `reason: string\|null`, `confirmed: boolean?`, `processes: number?` |
+| `WORKER_KILL_FAILED` | A worker kill was refused or could not be confirmed; the process may still be running. | `id: string`, `code: string`, `detail: string\|null`, `unresolved: boolean` |
+| `WORKER_DISMISSED` | A worker was cleared from the running and stuck counts without stopping anything. | `id: string`, `reason: string\|null`, `processGone: boolean` |
 | `RUNTIME_REGISTERED` | A runtime adapter was registered. | `binary: string`, `displayName: string`, `name: string`, `version: string\|null` |
 | `RUNTIME_DETECTED` | A runtime binary was auto-detected on the host. | `exitCode: number`, `name: string`, `ok: boolean`, `version: string\|null` |
 | `RUNTIME_REMOVED` | A runtime adapter was removed. | `name: string` |

@@ -53,7 +53,8 @@ const COMMANDS = [
   { name: 'task',    args: '<title>',                                desc: 'Quick-create a task (current session as creator).' },
   { name: 'task-done', args: '<id>',                                 desc: 'Mark a task complete (auto-unblocks dependents).' },
   { name: 'workers', args: '',                                       desc: 'List running / stuck workers.' },
-  { name: 'kill',    args: '<workerId> [reason]',                    desc: 'Mark a worker as killed. Does not stop the process.' },
+  { name: 'kill',    args: '<workerId> [reason]',                    desc: 'Stop a worker and its child processes.' },
+  { name: 'dismiss', args: '<workerId> [reason]',                    desc: 'Clear a worker from the list. Does not stop the process.' },
   { name: 'search',  args: '<query>',                                desc: 'Jump to /search prefilled with the query.' },
   { name: 'rollback',  args: '<checkpointId>',                       desc: 'Print rollback commands for a checkpoint (use `maddu checkpoint rollback --apply` to execute).' },
   { name: 'checkpoint',args: '[<title>]',                            desc: 'Tag the current HEAD as a checkpoint.' },
@@ -283,8 +284,16 @@ async function runCommand(cmd) {
       const m = cmd.rest.match(/^(\S+)(?:\s+(.+))?$/);
       if (!m) return showToast('usage: /kill <workerId> [reason]', 'err');
       const [, id, reason] = m;
-      await postJson(`/bridge/workers/${id}/kill`, { reason: reason || null, by: sess });
-      return showToast(`marked as killed (process not stopped): ${id}`, 'ok');
+      const k = await postJson(`/bridge/workers/${id}/kill`, { reason: reason || null, by: sess });
+      const outcome = k.status === 'ended' ? `already ended: ${id}` : `killed ${id}`;
+      return k.unrecorded ? showToast(`${outcome}, but not fully recorded: the event log could not be written`, 'warn') : showToast(outcome, 'ok');
+    }
+    case 'dismiss': {
+      const m = cmd.rest.match(/^(\S+)(?:\s+(.+))?$/);
+      if (!m) return showToast('usage: /dismiss <workerId> [reason]', 'err');
+      const [, id, reason] = m;
+      await postJson(`/bridge/workers/${id}/dismiss`, { reason: reason || null, by: sess });
+      return showToast(`dismissed (process not stopped): ${id}`, 'ok');
     }
     case 'search': {
       const q = cmd.rest.trim();

@@ -178,7 +178,7 @@ export function renderSwarm(ctx) {
     summaryMount.innerHTML = '';
     if (proj) {
       const ws = proj.workers || [];
-      const wCounts = { running: 0, stuck: 0, exited: 0, killed: 0 };
+      const wCounts = { running: 0, stuck: 0, exited: 0, killed: 0, dismissed: 0 };
       for (const w of ws) wCounts[w.status] = (wCounts[w.status] || 0) + 1;
       const claimedLanes = (lanes?.claims || []).length;
       const totalLanes = (lanes?.catalog?.lanes || []).length;
@@ -187,7 +187,8 @@ export function renderSwarm(ctx) {
         { label: 'running', value: wCounts.running, tone: 'ok' },
         { label: 'stuck',   value: wCounts.stuck,   tone: 'danger' },
         { label: 'exited',  value: wCounts.exited,  tone: 'neutral' },
-        { label: 'marked killed',  value: wCounts.killed,  tone: 'warn' }
+        { label: 'killed',  value: wCounts.killed,  tone: 'warn' },
+        { label: 'dismissed', value: wCounts.dismissed, tone: 'warn' }
       ], { centerLabel: ws.length === 1 ? 'worker' : 'workers' }));
       summary.appendChild(statusGrid([
         { value: (proj.activeSessions || []).length, label: 'Active sessions', tone: 'accent' },
@@ -231,18 +232,18 @@ export function renderSwarm(ctx) {
     if (proj && proj.workers && proj.workers.length) {
       const ws = proj.workers;
       const wrap = el('div', {});
-      const order = ['stuck', 'running', 'exited', 'killed'];
+      const order = ['stuck', 'running', 'dismissed', 'exited', 'killed'];
       for (const status of order) {
         const list = ws.filter((w) => w.status === status);
         if (!list.length) continue;
-        const ccls = { stuck: 't-approval', running: 't-lane', exited: 't-inbox', killed: 't-approval' }[status] || '';
+        const ccls = { stuck: 't-approval', running: 't-lane', exited: 't-inbox', killed: 't-approval', dismissed: 't-approval' }[status] || '';
         for (const w of list) {
           const ageStr = w.ageMs != null ? (w.ageMs < 1000 ? `${w.ageMs}ms` : w.ageMs < 60000 ? `${Math.floor(w.ageMs / 1000)}s` : `${Math.floor(w.ageMs / 60000)}m`) : '—';
           wrap.appendChild(el('div', { class: 'ledger-row' }, [
             el('span', { class: `event-type ${ccls}` }, status),
             el('span', {}, w.id),
             el('span', {}, w.command ? w.command.slice(0, 60) : '—'),
-            el('span', { class: 'event-actor' }, `age ${ageStr}  ${w.lane ? '· ' + w.lane : ''}  ${w.pid ? '· pid ' + w.pid : ''}`)
+            el('span', { class: 'event-actor', ...(w.killFailed || w.lateHeartbeatAt ? { style: 'color:var(--m-warn);' } : {}) }, `age ${ageStr}  ${w.lane ? '· ' + w.lane : ''}  ${w.pid ? '· pid ' + w.pid : ''}${w.killFailed ? '  · KILL FAILED: ' + (w.killFailed.detail || w.killFailed.code) : ''}${w.lateHeartbeatAt ? '  · STILL SENDING HEARTBEATS' : ''}`)
           ]));
         }
       }

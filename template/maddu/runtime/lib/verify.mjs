@@ -27,7 +27,7 @@
 //       malformed / reasonless → WARN and ignored) [v1.154.0]
 //   LANE_RELEASED                            → active or historical LANE_CLAIMED  (FAIL for never-claimed, WARN for duplicate release)
 //   TASK_{UPDATED,COMPLETED}                 → TASK_CREATED                       (FAIL)
-//   WORKER_{HEARTBEAT,EXITED,KILLED}         → WORKER_SPAWNED                     (WARN)
+//   WORKER_{HEARTBEAT,EXITED,KILL*,DISMISSED} → WORKER_SPAWNED                     (WARN)
 //   SCHEDULE_FIRED                           → live SCHEDULE_CREATED              (WARN)
 //   SLICE_REVIEWED                           → SLICE_STOP                         (FAIL)
 //   SLICE_SCOPE_EXPANDED / SLICE_FUNCTIONAL_APPROVED → SLICE_SCOPE_DECLARED       (FAIL)

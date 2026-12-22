@@ -278,7 +278,16 @@
 // object and neither spine.append nor the schema refuses an extra `text` key.
 // Not frozen — no schemaVersion yet, so additive fields stay a minor change. A new event type → additive → minor bump;
 // baseline refreshed with this change.
-export const EVENT_CONTRACT_VERSION = '1.23.0';
+//
+// 1.24.0 — `worker kill` stops the process instead of only recording a kill.
+// Added WORKER_KILL_REQUESTED (written before any signal), WORKER_KILL_FAILED
+// and WORKER_DISMISSED (record only; what a kill used to be). WORKER_KILLED
+// gains `confirmed` and `processes`: an event WITHOUT confirmed:true predates
+// this change and proves nothing about the process, so readers must treat it as
+// a dismissal. WORKER_SPAWNED gains `proc`, the launch record a later kill is
+// checked against. New event types and optional fields → additive → minor bump;
+// baseline refreshed with this change.
+export const EVENT_CONTRACT_VERSION = '1.24.0';
 
 // The shared envelope — every spine event carries exactly these top-level keys.
 // Single source of truth for BOTH the generated JSON Schema / Markdown envelope
@@ -335,10 +344,13 @@ export const EVENT_SCHEMA = {
   SKILL_UPDATED: { summary: "An existing skill was edited.", data: { source: 'string?' } },
   SKILL_DELETED: { summary: "A skill was removed from the gallery.", data: { id: 'string' } },
   SKILL_APPLIED: { summary: "A skill body was applied during a session.", data: { id: 'string', sessionId: 'string', title: 'string' } },
-  WORKER_SPAWNED: { summary: "A sub-worker subprocess was launched.", data: { id: 'string', args: 'array', command: 'string|null', error: 'string|null', log: 'string', modelHint: 'string|null', pid: 'number|null', runtime: 'string', sessionId: 'string|null', stage: 'string|null', wrapper: 'string|null' } },
+  WORKER_SPAWNED: { summary: "A sub-worker subprocess was launched.", data: { id: 'string', args: 'array', command: 'string|null', error: 'string|null', log: 'string', modelHint: 'string|null', pid: 'number|null', runtime: 'string', sessionId: 'string|null', stage: 'string|null', wrapper: 'string|null', proc: 'object|null?' } },
   WORKER_HEARTBEAT: { summary: "A running worker reported it is still alive.", data: { focus: 'string|null', id: 'string' } },
   WORKER_EXITED: { summary: "A worker subprocess exited on its own.", data: { id: 'string', exitCode: 'number', reason: 'string', runtime: 'string', sessionId: 'string|null' } },
-  WORKER_KILLED: { summary: "A worker was marked as killed in the record; Máddu did not stop the process.", data: { id: 'string', reason: 'string|null' } },
+  WORKER_KILL_REQUESTED: { summary: "Someone asked for a worker's process to be stopped; written before any signal is sent.", data: { id: 'string', pid: 'number|null', reason: 'string|null' } },
+  WORKER_KILLED: { summary: "A worker's process and its known descendants were stopped and seen to be gone (confirmed: true). Without confirmed, an older record that proves nothing about the process.", data: { id: 'string', reason: 'string|null', confirmed: 'boolean?', processes: 'number?' } },
+  WORKER_KILL_FAILED: { summary: "A worker kill was refused or could not be confirmed; the process may still be running.", data: { id: 'string', code: 'string', detail: 'string|null', unresolved: 'boolean' } },
+  WORKER_DISMISSED: { summary: "A worker was cleared from the running and stuck counts without stopping anything.", data: { id: 'string', reason: 'string|null', processGone: 'boolean' } },
   RUNTIME_REGISTERED: { summary: "A runtime adapter was registered.", data: { binary: 'string', displayName: 'string', name: 'string', version: 'string|null' } },
   RUNTIME_DETECTED: { summary: "A runtime binary was auto-detected on the host.", data: { exitCode: 'number', name: 'string', ok: 'boolean', version: 'string|null' } },
   RUNTIME_REMOVED: { summary: "A runtime adapter was removed.", data: { name: 'string' } },

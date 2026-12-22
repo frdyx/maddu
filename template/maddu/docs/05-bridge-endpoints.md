@@ -214,7 +214,8 @@ Kinds: `event`, `slice`, `memory`, `skill`, `mailbox`, `inbox`.
 | GET | `/bridge/workers/<id>` | — | full worker |
 | POST | `/bridge/workers/<id>/heartbeat` | `{sessionId?, focus?}` | `{ok}` |
 | POST | `/bridge/workers/<id>/exit` | `{sessionId?, exitCode?}` | `{ok}` |
-| POST | `/bridge/workers/<id>/kill` | `{by?, reason?}` | `{ok}` — marks the worker as killed; does not stop the process |
+| POST | `/bridge/workers/<id>/kill` | `{by?, reason?}` | Stops the process. 200 `{ok, status: 'stopped'\|'ended', pid}`; 409 refused, nothing stopped; 500 not confirmed |
+| POST | `/bridge/workers/<id>/dismiss` | `{by?, reason?}` | `{ok, status: 'dismissed', pid}` — clears the worker from the counts; does not stop the process |
 
 A worker silent for >15 s is reported as `stuck` at read time.
 
