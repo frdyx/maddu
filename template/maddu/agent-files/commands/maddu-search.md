@@ -14,7 +14,7 @@ The operator wants to search the Máddu corpus for: **$ARGUMENTS**.
 What it covers:
 
 - `events` — typed events in the append-only spine.
-- `memory` — hindsight-extracted facts under `.maddu/memory/`.
+- `memory` — hindsight-extracted facts in `.maddu/memory.ndjson`.
 - `skills` — SKILL.md-pattern recipes under `.maddu/skills/`.
 - `mailbox` — operator inbox + per-lane mailbox lines.
 

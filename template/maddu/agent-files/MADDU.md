@@ -36,16 +36,17 @@ without polluting the spine.
 - `.maddu/lanes/` — lane catalog + claims.
 - `.maddu/inbox/` — append-only operator inbox.
 - `.maddu/skills/` — SKILL.md-pattern reusable agent recipes.
-- `.maddu/memory/` — hindsight-extracted facts.
+- `.maddu/memory.ndjson` — hindsight-extracted facts (one JSON line each).
 - `maddu/runtime/server.js` — the bridge HTTP server.
 - `maddu/cockpit/` — the cockpit SPA.
 - `maddu/docs/` — end-user documentation (cockpit `?` shortcut).
 - `maddu.json` — framework version + install metadata.
 
-Never write outside `.maddu/`, `maddu/`, or `maddu.json` unless the
-operator explicitly tells you to.
+When working on the Máddu framework layer itself, never write outside `.maddu/`, `maddu/`,
+or `maddu.json` unless the operator explicitly tells you to. Product work in the host repo is
+governed by the host's own instructions, not by this line.
 
-<!-- GENERATED:hard-rules (source: template/maddu/agent-files/rules.json — edit there, run npm run generate) -->
+<!-- GENERATED:hard-rules (source: template/maddu/agent-files/rules.json in the frdyx/maddu checkout — edit there and run npm run generate; an install carries a copy at maddu/agent-files/rules.json and receives this block via maddu init / maddu upgrade) -->
 ## The 8+1 hard rules
 
 > **⚠️ SCOPE.** These rules govern **how Máddu itself is built** (Máddu's own

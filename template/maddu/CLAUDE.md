@@ -16,14 +16,15 @@ session and read the active state — see "Mandatory first actions" below.
 - `.maddu/lanes/` — lane catalog + claims.
 - `.maddu/inbox/` — append-only operator inbox.
 - `.maddu/skills/` — SKILL.md-pattern reusable agent recipes.
-- `.maddu/memory/` — hindsight-extracted facts.
+- `.maddu/memory.ndjson` — hindsight-extracted facts (one JSON line each).
 - `maddu/runtime/server.js` — the bridge HTTP server.
 - `maddu/cockpit/` — the cockpit SPA.
 - `maddu/docs/` — end-user documentation (also reachable via the cockpit `?` shortcut).
 - `maddu.json` — framework version + install metadata.
 
-Never write outside `.maddu/`, `maddu/`, or `maddu.json` unless the operator
-explicitly tells you to.
+When working on the Máddu framework layer itself, never write outside `.maddu/`, `maddu/`,
+or `maddu.json` unless the operator explicitly tells you to. Product work in the host repo is
+governed by the host's own instructions, not by this line.
 
 ## Mandatory first actions (every fresh session)
 
@@ -72,10 +73,12 @@ The detailed form of those three steps:
 
    `maddu status` shows current claims so you don't double-edit a lane.
 
-   **Tip (v0.19.1):** if `MADDU_SESSION_ID` is exported, you can omit
-   `--session` from `lane claim`, `lane release`, `session heartbeat`,
-   `session close`, `slice-stop`, `advise`, `team open`, and
-   `pipeline run` — they all fall back to the env var.
+   **`--session <id>` is optional while yours is the only session in the repo.** `lane claim`,
+   `lane release`, `session heartbeat`, `session close`, `slice-stop`, `advise`, `team open`
+   and `pipeline run` fall back to `MADDU_SESSION_ID`, then to the active-session slot. That
+   slot holds whichever session registered last, so when two sessions share the repo (the
+   session-start note says "Another session is active"), pass `--session <id>` or export
+   `MADDU_SESSION_ID`.
 
 ## Heartbeat and close
 
@@ -111,7 +114,7 @@ Exceptions:
 - Pure conversational answer with no repo/Máddu change.
 - Operator explicitly says "do not write files".
 
-<!-- GENERATED:hard-rules (source: template/maddu/agent-files/rules.json — edit there, run npm run generate) -->
+<!-- GENERATED:hard-rules (source: template/maddu/agent-files/rules.json in the frdyx/maddu checkout — edit there and run npm run generate; an install carries a copy at maddu/agent-files/rules.json and receives this block via maddu init / maddu upgrade) -->
 ## The 8+1 hard rules (do not violate)
 
 > **⚠️ SCOPE — read this first.** These invariants govern **how Máddu itself
@@ -127,8 +130,8 @@ Exceptions:
 > Máddu's framework layer — never a reason to cripple, mock, or stub the
 > thing you're shipping. When in doubt, build the real product feature.
 
-See [`docs/hard-rules.md`](../docs/hard-rules.md) for full rationale and
-[`docs/charter.md`](../docs/charter.md) for the stable charter. Summary (each
+See [`docs/hard-rules.md`](./docs/hard-rules.md) for full rationale and
+[`docs/charter.md`](./docs/charter.md) for the stable charter. Summary (each
 rule is about the **Máddu framework layer**):
 
 1. **Files-only state.** No SQLite, no embedded DB, no hosted DB for *Máddu's* feature state.
@@ -167,7 +170,7 @@ broken), `plan-and-delegate` (fan-out across disjoint lanes), and
 one-off changes. The operator surface stays slash commands + natural
 language — there are no verbose CLI flags to memorize. See the full agent
 brief in [`agent-files/MADDU.md`](agent-files/MADDU.md) §"Intent routing"
-and the charter in [`docs/charter.md`](../docs/charter.md).
+and the charter in [`docs/charter.md`](./docs/charter.md).
 
 ## Provider / runtime resolution
 
@@ -190,7 +193,7 @@ into the resolution — on a spawned worker only the runtime descriptor's
 preference takes effect, with one exception: the focus director passes its
 configured `.maddu/config/focus.json` `model` as a direct hint.
 Field-level details and validation status:
-[`docs/25-model-routing.md`](../docs/25-model-routing.md).
+[`docs/25-model-routing.md`](./docs/25-model-routing.md).
 
 If the resolved provider is not signed in, the bridge returns
 `{error: 'PROVIDER_AUTH_MISSING', provider}` and the cockpit `/auth` route
@@ -259,7 +262,7 @@ is a real verb you can call directly. Run `maddu help` for flags.
 ## When you're stuck
 
 1. Open the cockpit (`maddu start`) and press `?` to read the docs.
-2. Read [`docs/13-troubleshooting.md`](../docs/13-troubleshooting.md).
+2. Read [`docs/13-troubleshooting.md`](./docs/13-troubleshooting.md).
 3. `maddu doctor --verbose` for hard-rule diagnostics.
 4. Append a question to the inbox:
 

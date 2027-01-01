@@ -21,6 +21,6 @@ Common patterns:
 - `extract` — re-run the hindsight extractor over recent slice-stops to
   distill new facts. This is the only mutating verb here.
 
-Reminder: memory under `.maddu/memory/` is a **derived projection** of the
+Reminder: memory in `.maddu/memory.ndjson` is a **derived projection** of the
 append-only spine at `.maddu/events/*.ndjson` — the only source of truth.
-Never hand-edit memory files; let `extract` rebuild them.
+Never hand-edit that file; let `extract` rebuild it.

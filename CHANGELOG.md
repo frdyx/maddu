@@ -11,6 +11,36 @@ narrative summary.
 
 ---
 
+## [v1.160.1] · 2027-01-01 · the shipped briefs say what's true
+
+Documentation only, in the brief and command templates every install receives
+(the CLAUDE.md / AGENTS.md block, `MADDU.md`, `maddu/CLAUDE.md` and four slash
+commands). Found by a downstream project's audit of its agent instructions.
+
+- **No more `--force` retry advice.** `maddu-autopilot` and `maddu-blast` told
+  agents to retry a held lane claim with `--force` under standard governance. A
+  forced claim steals live work. They now say to match the holder on the spine
+  with `lane list`, release and re-claim only when that session is closed or is
+  your own child, and otherwise stand down and tell the operator.
+- **`--session` when two sessions share a repo.** The briefs used to say you can
+  always omit `--session`. The fallback chain (`MADDU_SESSION_ID`, then the
+  active-session slot) picks whichever session registered last, so it is right
+  only while one session runs. The briefs now say `--session` is optional for a
+  single session and needed, or `MADDU_SESSION_ID` exported, when the
+  session-start note says another session is active. The ritual teaches
+  `session register --focus` and says closing a session does not release its
+  lane claims.
+- **The write-scope line is scoped to the framework layer.** "Never write outside
+  `.maddu/`, `maddu/` or `maddu.json`" read as a ban on all product work; it now
+  applies to work on the Máddu layer itself, and the host's own instructions
+  govern product work, matching the hard-rules banner.
+- **Stale paths.** Memory lives in `.maddu/memory.ndjson` (there is no
+  `.maddu/memory/` folder); the worker brief's doc links point at `./docs/`,
+  where the files are after install; the generated hard-rules banner names where
+  `rules.json` lives in the source checkout and in an install.
+
+No code, event, gate or CLI change.
+
 ## [v1.160.0] · 2027-01-01 · gate loading can't be hijacked
 
 Batch 1 of system1's upstream brief (its D3 findings RT13-5, RT14-1, RT15-1,
