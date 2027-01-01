@@ -7,6 +7,26 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.163.0
+
+- **New gate `corrections-dispositioned`** (severity `warn`, never blocks).
+  It warns about corrections open more than 14 days and about check
+  dispositions that are no longer proven. Without any `maddu correct` use it
+  passes.
+- **Retired memory facts.** A fact a correction targets and that correction
+  resolves as `eliminated` or a proven `check` is left out of recall and
+  search. Library callers: `factsWithTrust`, `searchMemory` and `search`
+  filter such facts unless you pass `{ includeRetired: true }`; retired rows
+  carry `retired: true, retiredBy`.
+- **`correct status --json` counts** gain `check` and `detail`
+  (`stale`, `uncovered`, `unverifiable`); an item's `state` is now the
+  effective state (`check-stale` and the others), and `verdict` holds the
+  recorded one.
+- **Learn block.** Bullets linked to a correction stand only while it
+  resolves to `prose`. Bullets written by `learn run`, federation and
+  `evolve` before this release are kept as they were.
+  [03-cli-reference.md](03-cli-reference.md)
+
 ### v1.162.0
 
 - **New gate `declared-checks` and verb `maddu check`.** Checks are data in

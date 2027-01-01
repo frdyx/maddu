@@ -22,7 +22,7 @@
 
 import { createHash } from 'node:crypto';
 import { parseFlags } from './_args.mjs';
-import { loadSpineLib, resolveRepoRoot } from './_spine.mjs';
+import { loadSpineLib, resolveRepoRoot, resolveWorkAndStateRoots } from './_spine.mjs';
 
 const ANSI = {
   dim: '\x1b[2m', bold: '\x1b[1m', reset: '\x1b[0m',
@@ -50,8 +50,9 @@ function printFact(f) {
   const trust = f.trust === 'approved' ? `  ${ANSI.pass}✓approved${ANSI.reset}`
     : f.trust === 'revoked' ? `  ${ANSI.fail}✗revoked${ANSI.reset}`
     : f.trustNote ? `  ${ANSI.fail}⚠${f.trustNote}${ANSI.reset}` : '';
+  const retiredMark = f.retired ? `  ${ANSI.dim}retired by ${f.retiredBy}${ANSI.reset}` : '';
   const truncMark = f.textTruncated ? `${ANSI.warn}…[truncated]${ANSI.reset}` : '';
-  console.log(`${ANSI.dim}${fmtTime(f.ts)}${ANSI.reset}  ${c}${f.kind.padEnd(11)}${ANSI.reset}  ${f.text}${truncMark}${tags}${trust}`);
+  console.log(`${ANSI.dim}${fmtTime(f.ts)}${ANSI.reset}  ${c}${f.kind.padEnd(11)}${ANSI.reset}  ${f.text}${truncMark}${tags}${trust}${retiredMark}`);
   if (f.matchSnippet) console.log(`              ${ANSI.dim}match: ${f.matchSnippet}${ANSI.reset}`);
   const prov = f.source?.event || f.source?.candidate || (f.supersedes ? `supersedes ${f.supersedes}` : '—');
   console.log(`              ${ANSI.dim}from ${prov}  ·  id:${f.id}${ANSI.reset}`);
@@ -72,6 +73,9 @@ export default async function memory(argv) {
   const rest = argv.slice(1);
   const { paths, hindsight } = await loadSpineLib();
   const repoRoot = await resolveRepoRoot(paths);
+  // v1.163.0: retirement reads checks.json from the WORK root (a worktree's
+  // branch carries its own checks); facts and the spine live in the state root.
+  const workRoot = (await resolveWorkAndStateRoots(paths))?.workRoot || repoRoot;
 
   if (!sub || sub === 'list') {
     const args = sub === 'list' ? rest : argv;
@@ -93,7 +97,8 @@ export default async function memory(argv) {
         base = base.map((f) => ({ ...f, ...hindsight.trustFor(f, trust) }));
       }
     } else {
-      base = hindsight.factsWithTrust ? await hindsight.factsWithTrust(repoRoot)
+      // memory list is the history view: retired facts stay, labelled (v1.163.0).
+      base = hindsight.factsWithTrust ? await hindsight.factsWithTrust(repoRoot, { includeRetired: true, workRoot })
         : hindsight.currentFacts ? await hindsight.currentFacts(repoRoot)
         : await hindsight.readMemory(repoRoot);
     }
@@ -143,7 +148,7 @@ export default async function memory(argv) {
       console.error('maddu memory recall: this install predates the recall packet — upgrade first');
       process.exit(1);
     }
-    const facts = await hindsight.factsWithTrust(repoRoot);
+    const facts = await hindsight.factsWithTrust(repoRoot, { workRoot });
     const packet = recall.buildRecallPacket({
       facts,
       query: positional.join(' '),
@@ -177,6 +182,17 @@ export default async function memory(argv) {
     const all = await hindsight.readMemory(repoRoot);
     const { fact, error } = resolveFactId(all, idArg);
     if (error) { console.error(`maddu memory ${sub}: ${error}`); process.exit(1); }
+    // v1.163.0: a fact an operator correction retired (eliminated, or proven
+    // as a check) is never re-approved — not even with --force. The rule
+    // lives in code now; re-disposition the correction to bring it back.
+    if (approve) {
+      const events = await (await loadSpineLib()).spine.readAll(repoRoot);
+      const retired = hindsight.retiredByCorrection ? await hindsight.retiredByCorrection(events, repoRoot, workRoot) : new Map();
+      if (retired.has(fact.id)) {
+        console.error(`maddu memory approve: ${fact.id} is retired by correction ${retired.get(fact.id)} (the rule is enforced in code) — --force does not override this; re-disposition that correction with \`maddu correct resolve ${retired.get(fact.id)} ... --replace\` to bring the fact back`);
+        process.exit(1);
+      }
+    }
     if (approve && !flags.force) {
       const current = await hindsight.currentFacts(repoRoot);
       if (!current.some((f) => f.id === fact.id)) {
@@ -203,11 +219,14 @@ export default async function memory(argv) {
     const { flags, positional } = parseFlags(rest);
     const query = positional.join(' ');
     if (!query) {
-      console.error('Usage: maddu memory search <query> [--kind ...] [--limit N]');
+      console.error('Usage: maddu memory search <query> [--kind ...] [--limit N] [--include-retired]');
       process.exit(2);
     }
     const limit = parseInt(flags.limit, 10);
+    if (flags['include-retired'] !== undefined && flags['include-retired'] !== true) { console.error('maddu memory search: --include-retired takes no value'); process.exit(2); }
     const facts = await hindsight.searchMemory(repoRoot, query, {
+      includeRetired: flags['include-retired'] === true,
+      workRoot,
       kind: flags.kind || null,
       limit: Number.isFinite(limit) ? limit : 50
     });

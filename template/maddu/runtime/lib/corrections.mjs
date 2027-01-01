@@ -23,7 +23,9 @@ import { link, mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/prom
 const MAX_TEXT_BYTES = 8 * 1024;
 export const MAX_TAGS = 8;
 export const TAG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
-export const VERDICTS = Object.freeze(['eliminated', 'prose', 'rejected']);
+export const VERDICTS = Object.freeze(['eliminated', 'prose', 'rejected', 'check']);
+// The stored reason text of a `check` disposition (v1.163.0): exactly this.
+const PROOF_RE = /^check ([a-z0-9][a-z0-9-]{0,63}) sha256:([0-9a-f]{64})$/;
 const STALE_TMP_MS = 60 * 60 * 1000;
 const DIGEST_RE = /^sha256:([0-9a-f]{64})$/;
 
@@ -130,6 +132,18 @@ export async function readText(stateRoot, digest) {
   try { return await readFile(join(feedbackDir(stateRoot), `${hex}.md`), 'utf8'); } catch { return null; }
 }
 
+// v1.163.0: the stored text ONLY if its bytes still hash to the digest; null
+// when missing or altered. Anything that decides state from stored text (a
+// proof, a reason) reads through this, never through readText.
+export async function readTextVerified(stateRoot, digest) {
+  const hex = hexOf(digest);
+  if (!hex) return null;
+  let buf;
+  try { buf = await readFile(join(feedbackDir(stateRoot), `${hex}.md`)); } catch { return null; }
+  if (digestOfBytes(buf) !== digest) return null;
+  return buf.toString('utf8');
+}
+
 // PURE. Corrections and their dispositions, in spine order.
 // items[i] = { id, ts, actor, digest, target, tags, state, dispositions[] }
 // dispositions[j] = { id, ts, actor, verdict, digest, replaced, sameActor }
@@ -182,9 +196,84 @@ export function deriveCorrections(events) {
       item.state = d.verdict;
     }
   }
-  const counts = { open: 0, eliminated: 0, prose: 0, rejected: 0 };
+  const counts = { open: 0, eliminated: 0, prose: 0, rejected: 0, check: 0 };
   for (const it of items) counts[it.state] += 1;
   return { items, counts };
+}
+
+// ── effective state (v1.163.0, slice C3) ─────────────────────────────────────
+// THE one place that decides what a correction's disposition is worth. The
+// event fold above only knows the latest verdict; this also checks that the
+// stored reason still hashes to its digest and, for `check`, that the proof
+// is still current and covered. States:
+//   open · eliminated · prose · rejected · check (proven, current, covered)
+//   check-stale · check-uncovered · unverifiable   (these three count as open)
+export const OPEN_STATES = Object.freeze(['open', 'check-stale', 'check-uncovered', 'unverifiable']);
+
+// resolveCorrections({ events, stateRoot, workRoot, only }) →
+//   { items: [{ ...item, effective, proof? }], counts, checksInvalid, declared }
+//   only: optional predicate on an item — resolve just those (cheap callers).
+export async function resolveCorrections({ events, stateRoot, workRoot = stateRoot, only = null }) {
+  const { items } = deriveCorrections(events);
+  const picked = only ? items.filter(only) : items;
+  let dc = null;
+  let loaded = null;
+  const stateCache = new Map();
+  const counts = { open: 0, check: 0, eliminated: 0, prose: 0, rejected: 0, detail: { stale: 0, uncovered: 0, unverifiable: 0 } };
+  const out = [];
+  for (const it of picked) {
+    const latest = it.dispositions.filter((d) => !d.replaced).pop() || null;
+    let effective = 'open';
+    let proof = null;
+    if (latest) {
+      const reason = await readTextVerified(stateRoot, latest.digest);
+      if (reason === null) effective = 'unverifiable';
+      else if (latest.verdict !== 'check') effective = latest.verdict;
+      else {
+        const m = PROOF_RE.exec(reason);
+        if (!m) effective = 'unverifiable';
+        else {
+          proof = { checkId: m[1], hash: m[2] };
+          dc ||= await import('./declared-checks.mjs');
+          loaded ||= await dc.loadChecks(workRoot);
+          const key = `${it.id}\u0000${m[1]}\u0000${m[2]}`;
+          if (!stateCache.has(key)) stateCache.set(key, await dc.checkState({ workRoot, checkId: m[1], hash: m[2], correctionId: it.id, loaded }));
+          const st = stateCache.get(key);
+          effective = st === 'current' ? 'check' : st === 'uncovered' ? 'check-uncovered' : 'check-stale';
+        }
+      }
+    }
+    if (OPEN_STATES.includes(effective)) {
+      counts.open += 1;
+      if (effective === 'check-stale') counts.detail.stale += 1;
+      else if (effective === 'check-uncovered') counts.detail.uncovered += 1;
+      else if (effective === 'unverifiable') counts.detail.unverifiable += 1;
+    } else counts[effective] += 1;
+    out.push({ ...it, effective, ...(proof ? { proof } : {}) });
+  }
+  // Declarations (shown, never counted) from the same checks.json read.
+  let checksInvalid = false, declared = {};
+  if (!only) {
+    dc ||= await import('./declared-checks.mjs');
+    loaded ||= await dc.loadChecks(workRoot);
+    if (loaded.error) checksInvalid = true;
+    else if (loaded.checks) declared = declaredBy(items, loaded.checks);
+  }
+  return { items: out, counts, checksInvalid, declared, loaded };
+}
+
+// Memory fact ids a correction has retired: targeted by a correction whose
+// effective state is `eliminated` or `check`. Resolves only the corrections
+// that target a fact, so the common case reads no text and runs no check.
+export async function retiredFactIds({ events, stateRoot, workRoot = stateRoot }) {
+  const r = await resolveCorrections({ events, stateRoot, workRoot, only: (it) => typeof it.target === 'string' && it.target.startsWith('mem_') });
+  const retired = new Map();
+  for (const it of r.items) {
+    if (it.effective === 'eliminated' || it.effective === 'check') {
+      if (!retired.has(it.target)) retired.set(it.target, it.id);
+    }
+  }
+  return retired;
 }
 
 // Re-hash every referenced text; list missing, mismatched, orphan and stale

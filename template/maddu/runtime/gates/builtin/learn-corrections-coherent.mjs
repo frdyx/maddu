@@ -17,9 +17,17 @@
 // Severity `safety` → surfaces as WARN; the operator reconciles (re-run
 // `maddu learn run`, or revert the manual edit). Never auto-repaired.
 // Graceful PASS when there is no CLAUDE.md or no learn block.
+//
+// v1.163.0 (slice C3): "traces to the spine" now means "is a bullet the shared
+// projection learn.bulletGroups keeps" — the same function every writer
+// rebuilds the block with. A bullet linked to a correction stands only while
+// that correction resolves to `prose`; a target shaped like an event id that
+// is not a correction never stands; a text group holding either is dropped.
+// CLAUDE.md is read from the WORK root, the spine from the STATE root.
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { keptAgentCorrections } from '../../lib/learn.mjs';
 
 const BEGIN = '<!-- BEGIN MADDU LEARN v1 -->';
 const END = '<!-- END MADDU LEARN v1 -->';
@@ -31,7 +39,9 @@ export default {
   description: 'Every bullet in the on-disk maddu-learn block traces to a LEARN_CORRECTION_WRITTEN spine event (no hand-injected corrections).',
   run: async (ctx) => {
     let md;
-    try { md = await readFile(join(ctx.repoRoot, 'CLAUDE.md'), 'utf8'); }
+    const workRoot = ctx.roots?.workRoot || ctx.repoRoot;
+    const stateRoot = ctx.roots?.stateRoot || ctx.repoRoot;
+    try { md = await readFile(join(workRoot, 'CLAUDE.md'), 'utf8'); }
     catch { return { ok: true, message: 'no CLAUDE.md — nothing to check' }; }
 
     const bi = md.indexOf(BEGIN);
@@ -46,14 +56,8 @@ export default {
     if (bullets.length === 0) return { ok: true, message: 'learn block empty — nothing to check' };
 
     let events = [];
-    try { events = await ctx.spine.readAll(ctx.repoRoot); } catch {}
-    const recorded = new Set();
-    for (const e of events) {
-      if (e.type === 'LEARN_CORRECTION_WRITTEN' && e.data?.destination === 'agent-file') {
-        const t = e.data.correction?.text;
-        if (typeof t === 'string') recorded.add(t.trim());
-      }
-    }
+    try { events = await ctx.spine.readAll(stateRoot); } catch {}
+    const recorded = new Set((await keptAgentCorrections(events, stateRoot, workRoot, { allEvents: true })).map((c) => c.text));
 
     const orphan = bullets.filter((b) => !recorded.has(b));
     if (orphan.length === 0) {
@@ -61,7 +65,7 @@ export default {
     }
     return {
       ok: false,
-      message: `${orphan.length}/${bullets.length} learn-block bullet(s) have no LEARN_CORRECTION_WRITTEN on the spine — hand-edited or out of sync. Re-run \`maddu learn run\` or revert the manual edit.`,
+      message: `${orphan.length}/${bullets.length} learn-block bullet(s) are not kept by the spine (no LEARN_CORRECTION_WRITTEN, or their correction is no longer resolved as prose) — hand-edited or out of sync. Re-run \`maddu learn run\` or revert the manual edit.`,
       evidence: { orphan },
     };
   },

@@ -445,7 +445,9 @@ console.log(JSON.stringify({ ms: Date.now() - t0, status: run && run.status, mes
     let j = null; try { j = JSON.parse(st.stdout); } catch {}
     const item = j?.items?.find((i) => i.id === id);
     ok('14 declaredBy names the check', Array.isArray(item?.declaredBy) && item.declaredBy.includes('no-raw-timers'), st.out.slice(0, 300));
-    ok('14 the correction stays open and counts are unchanged', item?.state === 'open' && j?.counts?.open === 1 && !('check' in (j?.counts || {})), JSON.stringify(j?.counts));
+    // v1.163.0: counts gained `check` (proven dispositions); a declaration alone
+    // still counts as nothing.
+    ok('14 the correction stays open and counts are unchanged', item?.state === 'open' && j?.counts?.open === 1 && (j?.counts?.check ?? 0) === 0, JSON.stringify(j?.counts));
     const txt = cli(repo, ['correct', 'status']);
     ok('14 status text shows "declared by"', /declared by: no-raw-timers/.test(txt.out), txt.out.slice(0, 300));
     const or = cli(repo, ['orient']);

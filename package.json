@@ -1,6 +1,6 @@
 {
   "name": "maddu",
-  "version": "1.162.0",
+  "version": "1.163.0",
   "description": "The local-first, files-only record that verifies what your AI coding agents did, inside any git repo.",
   "type": "module",
   "bin": {

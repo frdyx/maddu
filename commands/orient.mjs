@@ -388,19 +388,16 @@ export default async function orient(argv) {
   let corrections = null;
   try {
     const corr = await loadLibOptional('corrections.mjs');
-    if (corr && typeof corr.deriveCorrections === 'function') {
-      const { items, counts } = corr.deriveCorrections(events);
-      if (items.length) {
-        corrections = { ...counts };
-        const dc = await loadLibOptional('declared-checks.mjs');
-        if (dc && typeof corr.declaredBy === 'function') {
-          const loaded = await dc.loadChecks(workRoot);
-          if (!loaded.error && loaded.checks) {
-            const by = corr.declaredBy(items, loaded.checks);
-            const declared = items.filter((i) => i.state === 'open' && by[i.id]).length;
-            if (declared) corrections.declared = declared;
-          }
-        }
+    // v1.163.0: the same resolver as `correct status` (Codex diff review R1
+    // #3) — text re-hashed, proofs re-checked; stale/uncovered/unverifiable
+    // count as open.
+    if (corr && typeof corr.resolveCorrections === 'function') {
+      const r = await corr.resolveCorrections({ events, stateRoot, workRoot });
+      if (r.items.length) {
+        const { detail, ...rest } = r.counts;
+        corrections = { ...rest };
+        const declared = r.items.filter((i) => corr.OPEN_STATES.includes(i.effective) && (r.declared[i.id] || []).length).length;
+        if (declared) corrections.declared = declared;
       }
     }
   } catch {}
@@ -579,7 +576,7 @@ export default async function orient(argv) {
   console.log(`  Sessions: ${counters.sessions}   Slices: ${counters.slices}   Pipelines: ${counters.pipelines}`);
   console.log(`  Workers: ${counters.workers}   Reviews: ${counters.reviews}   Checkpoints: ${counters.checkpoints}`);
   if (corrections) {
-    console.log(`  Corrections: ${corrections.open} open · ${corrections.eliminated} eliminated · ${corrections.prose} prose · ${corrections.rejected} rejected${corrections.declared ? ` · ${corrections.declared} declared` : ''}`);
+    console.log(`  Corrections: ${corrections.open} open · ${corrections.check} check · ${corrections.eliminated} eliminated · ${corrections.prose} prose · ${corrections.rejected} rejected${corrections.declared ? ` · ${corrections.declared} declared` : ''}`);
   }
 
   // Legible gate verdict (roadmap #9): only when there's something to act on.

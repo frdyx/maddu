@@ -359,20 +359,22 @@ Hindsight memory facts (derived from slice-stops).
 
 ```bash
 $ maddu memory list [--kind <rule|constraint|discovery|followup|touched|gate|summary>] [--limit N]
-$ maddu memory search <query> [--kind <k>] [--limit N]
+$ maddu memory search <query> [--kind <k>] [--limit N] [--include-retired]
 $ maddu memory extract [--rebuild]
 ```
 
 `extract` (without `--rebuild`) catches up incremental extraction. `--rebuild` truncates and re-derives from the entire spine.
+
+*(v1.163.0)* A fact is **retired** when a correction targets it (`maddu correct "…" --target <mem-id>`) and that correction resolves to `eliminated` or a proven `check`: the rule now lives in code. Retired facts are left out of recall (`memory recall`, the brief, MCP, the bridge) and of `memory search` and `maddu search`; `--include-retired` shows them, labelled. `memory list` keeps them, labelled `retired by <correction id>`. `memory approve` refuses a retired fact even with `--force`; re-disposition the correction (`--replace`) to bring it back.
 
 ## `maddu correct` *(v1.161.0)*
 
 Record the operator's correction ("don't do X again") and keep it **open** until it is dispositioned.
 
 ```bash
-$ maddu correct "<text>" [--target <evt-id|path>] [--tag <t>]...
+$ maddu correct "<text>" [--target <evt-id|mem-id|path>] [--tag <t>]...
 $ maddu correct status [--json] [--all] [--verify]
-$ maddu correct resolve <id> (--eliminated <commit> [--note "<text>"] | --prose "<why>" | --rejected "<why>") [--replace]
+$ maddu correct resolve <id> (--eliminated <commit> [--note "<text>"] | --prose "<why>" | --rejected "<why>" | --check <check-id>) [--replace]
 ```
 
 - The text is stored in plain text at `.maddu/feedback/<sha256>.md` (untracked local state, next to the spine; a worktree writes into the primary checkout). The spine gets an `OPERATOR_FEEDBACK` event of kind `correction` carrying only the digest. Empty text and text over 8 KiB are refused. There is no secret scanning: keep secrets out.
@@ -382,7 +384,12 @@ $ maddu correct resolve <id> (--eliminated <commit> [--note "<text>"] | --prose 
 - A correction whose whole text is the single word `status` or `resolve` is read as that subcommand; reword it.
 - The free-text form records no subcommand in the invocation receipts or the witness records; only `status` and `resolve` are recorded.
 - `maddu orient` shows `Corrections: N open · N eliminated · N prose · N rejected` once any correction exists.
-- *(v1.162.0)* A correction named in a valid declared check's `sources` shows `declared by: <check id>` in `status` (`declaredBy` in `--json`) and `· N declared` in `orient`. It stays open: a check closes a correction only once it has been proven to fail on a planted example (a later release).
+- *(v1.162.0)* A correction named in a valid declared check's `sources` shows `declared by: <check id>` in `status` (`declaredBy` in `--json`) and `· N declared` in `orient`. A declaration alone leaves it open.
+- *(v1.163.0)* **`--check <check-id>` closes a correction with a proven check.** The check must be in a valid `checks.json`, list the correction in `sources`, have severity `fail`, not be `cmd`, and carry an `example` (the violation it must catch). The proof plants the example alone in a temporary repository and requires the check to fail there *for a violation* (a timeout, scanner error or too-many-hits does not count), then requires the real tree to pass while reading at least one file, with nothing skipped. The stored reason is `check <check-id> sha256:<hash>` of the entry as written plus its ratchet allowance; it is re-hashed under `checks.lock` → `baseline.lock` → `corrections.lock` before the append.
+- *(v1.163.0)* **State is re-checked every time it is shown.** A `check` disposition counts as `check` only while the entry and allowance still hash to the proof and the real tree still passes it while reading files; otherwise it is `check-stale` (re-prove with `--replace`) or `check-uncovered`. Any disposition whose stored reason text is missing or altered is `unverifiable`. These three count as **open**. Counts read `open · check · eliminated · prose · rejected`.
+- *(v1.163.0)* **`--prose` writes the correction as a learn bullet** (one line) in the CLAUDE.md learn block. The bullet stands only while the correction resolves to `prose`; re-dispositioning it removes the bullet on the next rebuild. Text containing a learn-block marker is refused.
+- *(v1.163.0)* `--target` also takes a memory fact id, so the correction can retire that fact (see `maddu memory`). Corrections tagged `learn` were opened by `maddu learn` (`check-candidate`) and are marked "from learn (machine)".
+- *(v1.163.0)* The builtin gate `corrections-dispositioned` (severity `warn`) names corrections open more than 14 days (the oldest five), stale, uncovered or unverifiable check dispositions, check `sources` that name no recorded correction, and an invalid `checks.json`.
 
 ## `maddu check` *(v1.162.0)*
 
@@ -391,6 +398,7 @@ Run the checks declared as data in `.maddu/config/checks.json`. The builtin `dec
 ```bash
 $ maddu check [list] [--json]
 $ maddu check run [--id <id>] [--json]
+$ maddu check run --id <id> --example [--json]
 $ maddu check baseline [--id <id>]
 ```
 
@@ -414,6 +422,7 @@ $ maddu check baseline [--id <id>]
 - **`cmd` runs only where `runIn` says** (`ci`, `doctor`, `done`, `trust`, `check`; default `ci`). Everywhere else it is reported as skipped (a warning), never as passed. The bridge never runs one. It runs with a shell in the repository root, like any repo script your CI runs, so review `checks.json` changes like code.
 - **Ratchet** (`pattern-absent` only). `maddu check baseline` records how many matching lines each file has per line text in `.maddu/state/checks/baseline.json`; only matches beyond that count fail. When several identical lines exceed the allowance, all of them are listed, because which one is new can't be known. Deleting a grandfathered line leaves a *stale allowance* (shown in `check run` and the gate evidence) until the next `check baseline` tightens it. `baseline` loosens the check: commit the baseline so every loosening is a reviewable diff. If git ignores the file, the command prints the lines to add to `.gitignore`.
 - `list` and `run` append nothing. `run` exits 1 when a `fail`-severity check fails.
+- *(v1.163.0)* **`example`** (optional) is the violation a check must catch: `{"path": "src/x.ts", "text": "…"}` for the pattern kinds (the path must match `paths` and not `ignore`) or `{"text": "…"}` for `json-path` (valid JSON, planted at `file`); at most 64 KiB. `check run --id <id> --example` runs the check on its example alone, in a temporary directory, and exits 0 when it fails there for a violation. `maddu correct resolve <id> --check <check-id>` requires it.
 
 ## `maddu runtime`
 
@@ -505,8 +514,10 @@ The verifier stays self-contained: it never reads another workspace's spine to d
 Cross-corpus search over the spine, slice-stops, memory, skills, mailbox, and inbox.
 
 ```bash
-$ maddu search <query> [--kinds event,slice,memory,skill,mailbox,inbox] [--limit N]
+$ maddu search <query> [--kinds event,slice,memory,skill,mailbox,inbox] [--limit N] [--include-retired]
 ```
+
+*(v1.163.0)* Memory facts a correction retired are left out unless `--include-retired` is passed.
 
 ## `maddu skill`
 
@@ -1039,7 +1050,13 @@ $ maddu learn digest --spine         #   GATE_RAN fail→ok arcs, id-deduped int
 subprocess to judge the candidates (hard rule #5: no provider SDK in core; the
 parent is the only spine writer). Accepted corrections route to two
 destinations — stable facts to a marker block in the project-root `CLAUDE.md`,
-volatile patterns to `kind:'correction'` memory facts. Emits `LEARN_MINED`,
+volatile patterns to `kind:'correction'` memory facts. *(v1.163.0)* A third
+destination, `check-candidate`, is for a mechanical rule a check could
+enforce: it writes no prose and no fact, but opens a correction (tagged
+`learn`, `check-candidate`, `cand-…`; never opened twice for one candidate)
+for the operator to turn into a check or dismiss. Every writer of the
+`CLAUDE.md` block rebuilds it through one projection, the one the
+`learn-corrections-coherent` gate checks against. Emits `LEARN_MINED`,
 `LEARN_JUDGED`, `LEARN_CORRECTION_WRITTEN` (or `LEARN_DIGEST_WRITTEN` on the
 fallback path). `sync --from-claude-memory` imports Claude Code's own
 auto-memory as `kind:'vendor'` facts — **import-only** (the vendor directory
@@ -1184,7 +1201,12 @@ $ maddu evolve plan                          # detectors → recommendations (or
 $ maddu evolve adopt <recId>                 # operator-gated; EXISTING write paths only
 $ maddu evolve adopt <recId> --to memory     # correction-class → memory fact
 $ maddu evolve adopt <recId> --to agent-file # correction-class → CLAUDE.md marker block
+$ maddu evolve adopt <recId> --as-check --check-id <id> --kind <kind> --fix "<line>" \
+    [--paths <globs> --pattern <re> | --file <f> --path <p> --equals <json> | --run <cmd>] \
+    [--example-path <p>] [--example-text <t>]       # v1.163.0
 ```
+
+*(v1.163.0)* `--as-check` turns any recommendation into a declared check plus the correction it answers. The merged `checks.json` is validated first; then the correction is appended (tagged `evolve`, `rec-…`, `adopt-…`), then the entry naming it is written. After a crash in between, re-running finds the correction by its `adopt-` tag and writes only the entry; a third run reports "already adopted". The check is declared, not enforced: prove it with `maddu correct resolve <id> --check <check-id>`.
 
 Nothing auto-applies — the earned-autonomy precedent governs (compute,
 recommend, stop). Full guide: [50-experience-evolve.md](50-experience-evolve.md).

@@ -216,7 +216,7 @@ async function main() {
   ok('9 orient prints no corrections line when none exist', o0.status === 0 && /COUNTERS/.test(o0.out) && !/Corrections:/.test(o0.out), o0.out.slice(-300));
   await record(repo9, 'Orient should count me.');
   const o1 = cli(repo9, ['orient']);
-  ok('9 orient prints the count line', o1.status === 0 && /Corrections: 1 open · 0 eliminated · 0 prose · 0 rejected/.test(o1.out), o1.out.slice(-400));
+  ok('9 orient prints the count line', o1.status === 0 && /Corrections: 1 open · 0 check · 0 eliminated · 0 prose · 0 rejected/.test(o1.out), o1.out.slice(-400));
 
   // ── Row 11: privacy ───────────────────────────────────────────────────────
   const repo11 = await makeRepo('c1v');

@@ -20,6 +20,14 @@ The operator corrected you, or asked about their corrections.
   `./maddu/run correct resolve <id> --eliminated <commit>` (a commit made the
   mistake impossible), `--prose "<why>"` (kept as written guidance) or
   `--rejected "<why>"`. Never resolve a correction on your own initiative.
+- (v1.163.0+) `--check <check-id>` closes it with a declared check — only after
+  the check has failed on its `example` and passes the real tree. If it is
+  refused, report the reason; never weaken the check or its example to make
+  the proof pass. `correct status` re-checks every proof: `check-stale`,
+  `check-uncovered` and `unverifiable` count as open.
+- (v1.163.0+) A correction about a remembered rule can target the fact:
+  `--target <mem-id>`; once it is eliminated or proven as a check, the fact
+  leaves recall.
 
 Notes:
 

@@ -86,18 +86,13 @@ async function learnDir(repoRoot, paths) {
   return dir;
 }
 
-// Gather every agent-file correction recorded in the spine, newest-wins by id,
-// so the CLAUDE.md learn block is a faithful projection of all such events.
+// The agent-file corrections the CLAUDE.md learn block should hold: the
+// shared projection learn.bulletGroups (v1.163.0), so every writer and the
+// learn-corrections-coherent gate agree on which bullets stand.
 async function agentFileCorrections(spine, repoRoot) {
+  const learn = await loadLib('learn.mjs');
   const all = await spine.readAll(repoRoot);
-  const byId = new Map();
-  for (const ev of all) {
-    if (ev.type !== 'LEARN_CORRECTION_WRITTEN') continue;
-    const d = ev.data || {};
-    if (d.destination !== 'agent-file' || !d.correction) continue;
-    byId.set(d.correction.id, d.correction);
-  }
-  return [...byId.values()];
+  return learn.keptAgentCorrections(all, repoRoot, repoRoot);
 }
 
 async function writeDigest(repoRoot, paths, learn, digest, spine, actor) {
@@ -350,8 +345,8 @@ export default async function learnCmd(argv) {
         data: { correctionId: correction.id, category: p.category, destination: 'agent-file', target: 'CLAUDE.md', correction, federated: true, sources: p.sources },
       });
     }
-    const merged = await agentFileCorrections(spine, repoRoot);
-    const res = await learn.writeAgentFileBlock(repoRoot, 'CLAUDE.md', merged);
+    const res = await learn.rebuildAgentBlockLocked({ workRoot: repoRoot, stateRoot: repoRoot, readEvents: () => spine.readAll(repoRoot) })
+      || { action: 'unchanged' };
     console.log(`\n  ${C.green}✓${C.reset} adopted ${result.portable.length} lesson(s) → CLAUDE.md (${res.action})`);
     return;
   }
@@ -457,6 +452,7 @@ export default async function learnCmd(argv) {
   const judgments = learn.parseJudgments(result.stdout);
   const byId = new Map(digest.candidates.map((c) => [c.id, c]));
   let applied = 0;
+  let checkCandidates = 0;
   for (const j of judgments) {
     const cand = byId.get(j.id);
     if (!cand) continue;
@@ -469,6 +465,32 @@ export default async function learnCmd(argv) {
       data: { candidateId: j.id, category, verdict: 'accept', destination: j.destination, workerId },
     });
 
+    if (j.destination === 'check-candidate') {
+      // v1.163.0 (slice C3): a mechanical rule a check could enforce. Nothing
+      // is written as prose or memory; it opens a correction (tagged learn /
+      // check-candidate / cand-<hash>) for the operator to turn into a check
+      // or dismiss. Deduplicated in ANY state under the corrections lock, so a
+      // replayed judgment never opens a second one. `correct status` marks
+      // it "from learn (machine)" — it is not the operator's testimony.
+      const corrections = await loadLib('corrections.mjs');
+      const { withAppendLock } = await loadLib('append-lock.mjs');
+      const tag = learn.candidateTag(j.id);
+      await mkdir(join(repoRoot, '.maddu', 'state'), { recursive: true });
+      const opened = await withAppendLock(join(repoRoot, '.maddu', 'state', 'corrections.lock'), async () => {
+        const events = await spine.readAll(repoRoot);
+        if (events.some((e) => e.type === 'OPERATOR_FEEDBACK' && e.data?.kind === 'correction' && Array.isArray(e.data.tags) && e.data.tags.includes(tag))) return false;
+        const text = corrections.checkText(`${j.text}\n\nProposed by maddu learn (candidate ${j.id}, ${category}) as a rule a declared check could enforce.`, 'the candidate');
+        const stored = await corrections.storeText(repoRoot, text);
+        await spine.append(repoRoot, {
+          type: spine.EVENT_TYPES.OPERATOR_FEEDBACK,
+          actor,
+          data: { kind: 'correction', digest: stored.digest, tags: ['learn', 'check-candidate', tag] },
+        });
+        return true;
+      }, { maxWaitMs: 10000 });
+      if (opened) { applied++; checkCandidates++; }
+      continue;
+    }
     if (j.destination === 'memory') {
       const fact = hindsight.buildCorrectionFact({
         correctionId, text: j.text, category, ts: cand.ts || null,
@@ -491,15 +513,13 @@ export default async function learnCmd(argv) {
     applied++;
   }
 
-  // Rebuild the agent-file block from the full set of agent-file corrections.
-  const agentCorrections = await agentFileCorrections(spine, repoRoot);
-  let blockInfo = null;
-  if (agentCorrections.length) {
-    blockInfo = await learn.writeAgentFileBlock(repoRoot, 'CLAUDE.md', agentCorrections);
-  }
+  // Rebuild the agent-file block through bulletGroups — even when nothing is
+  // kept, so a bullet whose correction left `prose` is removed (v1.163.0).
+  const blockInfo = await learn.rebuildAgentBlockLocked({ workRoot: repoRoot, stateRoot: repoRoot, readEvents: () => spine.readAll(repoRoot) });
 
   console.log(`maddu learn: judged ${digest.paired} candidate(s); applied ${applied} correction(s).`);
   if (blockInfo) console.log(`  agent-file: ${blockInfo.action} ${blockInfo.path}`);
   const memCount = judgments.filter((j) => j.destination === 'memory').length;
   if (memCount) console.log(`  memory: +${memCount} correction fact(s) (\`maddu memory list --kind correction\`)`);
+  if (checkCandidates) console.log(`  check candidates: +${checkCandidates} open correction(s) (\`maddu correct status\`)`);
 }

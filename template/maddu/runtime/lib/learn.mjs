@@ -23,7 +23,7 @@
 //         content:'…' }, … ] } }
 // We match tool_use.id ↔ tool_result.tool_use_id to learn each call's outcome.
 
-import { readdir, stat, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, readFile, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join, basename, extname } from 'node:path';
@@ -329,9 +329,125 @@ function renderAgentBlock(corrections) {
   return lines.join('\n');
 }
 
+// ── v1.163.0 (slice C3): which agent-file corrections belong in the block ──
+// Every writer (learn run, federation adopt, evolve --to agent-file, correct
+// resolve --prose) and the learn-corrections-coherent gate use THIS
+// projection, so a rebuild can never produce a block the gate rejects.
+//
+// An agent-file LEARN_CORRECTION_WRITTEN's `target` is one of:
+//   correction-linked  the id of an OPERATOR_FEEDBACK correction — the bullet
+//                      stands only while that correction resolves to `prose`
+//   legacy             a file name (CLAUDE.md) — what learn, evolve and
+//                      federation have always written; kept as before
+//   invalid            shaped like an event id but not a correction — never kept
+// Events are grouped by rendered text. A group is kept only if no member is
+// invalid and every correction-linked member resolves to `prose`.
+//   events     the spine (one snapshot)
+//   effective  Map correctionId → effective state (corrections.resolveCorrections)
+//   allEvents  false (writers): newest event per correction id, as learn run
+//              always rebuilt. true (the gate): every event, so a text an id
+//              once carried still traces — the gate checks block ⊆ spine.
+// → { kept: [{ id, text, category }], groups: Map text → { kept, members } }
+const EVT_SHAPED = /^evt_[\w.-]{1,120}$/;
+
+export function bulletText(text) {
+  return String(text ?? '').replace(/\s*\n+\s*/g, ' ').trim();
+}
+
+export function bulletGroups(events, effective, { allEvents = false } = {}) {
+  const list = Array.isArray(events) ? events : [];
+  const correctionIds = new Set();
+  for (const e of list) {
+    if (e?.type === 'OPERATOR_FEEDBACK' && e.data?.kind === 'correction') correctionIds.add(e.id);
+  }
+  const written = [];
+  for (const e of list) {
+    if (e?.type !== 'LEARN_CORRECTION_WRITTEN') continue;
+    const d = e.data || {};
+    if (d.destination !== 'agent-file' || !d.correction || typeof d.correction.text !== 'string') continue;
+    const text = bulletText(d.correction.text);
+    if (!text) continue;
+    written.push({ correction: d.correction, text, target: typeof d.target === 'string' ? d.target : null });
+  }
+  // Eligibility is decided over EVERY event, in both modes (Codex diff review
+  // R1 #5): an older event that disqualifies a text disqualifies it for the
+  // writers too, so a writer can never emit a text the gate rejects.
+  const groups = new Map();
+  for (const w of written) {
+    const kind = w.target && correctionIds.has(w.target) ? 'linked' : w.target && EVT_SHAPED.test(w.target) ? 'invalid' : 'legacy';
+    const state = kind === 'linked' ? (effective && effective.get ? effective.get(w.target) : undefined) || 'open' : null;
+    if (!groups.has(w.text)) groups.set(w.text, { kept: true, members: [] });
+    const g = groups.get(w.text);
+    g.members.push({ id: w.correction.id, kind, target: w.target, state });
+    if (kind === 'invalid' || (kind === 'linked' && state !== 'prose')) g.kept = false;
+  }
+  // Selection: writers take the newest event per correction id (what learn run
+  // always rebuilt); the gate takes every event. Then only kept groups.
+  let selected = written;
+  if (!allEvents) {
+    const byId = new Map();
+    for (const w of written) byId.set(w.correction.id, w);
+    selected = [...byId.values()];
+  }
+  const seen = new Set();
+  const kept = [];
+  for (const w of selected) {
+    if (!groups.get(w.text).kept || seen.has(w.text)) continue;
+    seen.add(w.text);
+    kept.push({ id: w.correction.id, text: w.text, category: w.correction.category || 'correction' });
+  }
+  return { kept, groups };
+}
+
+// The effective state of every correction an agent-file event links to —
+// resolved only for those ids, so a repo with no linked bullets reads no text.
+export async function linkedEffective(events, stateRoot, workRoot = stateRoot) {
+  const linked = new Set();
+  for (const e of Array.isArray(events) ? events : []) {
+    const d = e?.data || {};
+    if (e?.type === 'LEARN_CORRECTION_WRITTEN' && d.destination === 'agent-file' && typeof d.target === 'string' && EVT_SHAPED.test(d.target)) linked.add(d.target);
+  }
+  if (!linked.size) return new Map();
+  const { resolveCorrections } = await import('./corrections.mjs');
+  const r = await resolveCorrections({ events, stateRoot, workRoot, only: (it) => linked.has(it.id) });
+  return new Map(r.items.map((i) => [i.id, i.effective]));
+}
+
+// The bullets the block should hold, from one spine snapshot.
+export async function keptAgentCorrections(events, stateRoot, workRoot = stateRoot, opts = {}) {
+  return bulletGroups(events, await linkedEffective(events, stateRoot, workRoot), opts).kept;
+}
+
+// Rebuild the block in <root>/CLAUDE.md from the projection. Writes even when
+// nothing is kept (so the last bullet can go) — but never CREATES a CLAUDE.md
+// just to hold an empty block. → { action, path } | null
+// Rebuild under the block lock, reading the spine INSIDE it (Codex diff review
+// R1 #7): two writers that each read a snapshot and then write could
+// otherwise land an older snapshot last and resurrect a removed bullet.
+// Every writer calls this. → { action, path } | null
+export async function rebuildAgentBlockLocked({ workRoot, stateRoot = workRoot, readEvents }) {
+  const { withAppendLock } = await import('./append-lock.mjs');
+  const dir = join(workRoot, '.maddu', 'state');
+  await mkdir(dir, { recursive: true });
+  return withAppendLock(join(dir, 'learn-block.lock'), async () => {
+    const events = await readEvents();
+    return rebuildAgentBlock(workRoot, events, await linkedEffective(events, stateRoot, workRoot));
+  }, { maxWaitMs: 10000 });
+}
+
+async function rebuildAgentBlock(root, events, effective) {
+  const { kept } = bulletGroups(events, effective);
+  if (!kept.length) {
+    let existing = '';
+    try { existing = await readFile(join(root, 'CLAUDE.md'), 'utf8'); } catch {}
+    if (!existing.includes(LEARN_MARKER_BEGIN)) return null;
+  }
+  return writeAgentFileBlock(root, 'CLAUDE.md', kept);
+}
+
 // Write/replace the learn block in <repoRoot>/<filename> (default CLAUDE.md),
 // preserving everything outside the markers. Returns { action, path }.
-export async function writeAgentFileBlock(repoRoot, filename, corrections) {
+async function writeAgentFileBlock(repoRoot, filename, corrections) {
   const target = join(repoRoot, filename);
   const block = renderAgentBlock(corrections);
   let existing = '';
@@ -375,9 +491,12 @@ export function buildJudgePrompt(digest) {
     '  - "agent-file": stable project facts (paths, required commands) — go in',
     '    the version-controlled brief.',
     '  - "memory":     softer/volatile patterns — go in queryable memory.',
+    '  - "check-candidate": a mechanical rule a check could enforce (a required',
+    '    command, a banned path or call) — opened as a correction for the',
+    '    operator to turn into a check; nothing is written as prose.',
     'These corrections describe the PRODUCT in this repo; they are NOT framework',
     'rules. Return ONLY a JSON array, one object per accepted candidate:',
-    '[{"id":"<candidateId>","verdict":"accept","destination":"agent-file|memory","category":"<category>","text":"<correction>"}]',
+    '[{"id":"<candidateId>","verdict":"accept","destination":"agent-file|memory|check-candidate","category":"<category>","text":"<correction>"}]',
     'Omit rejected candidates. No prose outside the JSON.',
     '',
     '<CANDIDATES>',
@@ -397,7 +516,13 @@ export function parseJudgments(stdout) {
   try { arr = JSON.parse(stdout.slice(start, end + 1)); } catch { return []; }
   if (!Array.isArray(arr)) return [];
   return arr.filter((j) => j && typeof j.id === 'string' && j.verdict === 'accept'
-    && typeof j.text === 'string' && (j.destination === 'agent-file' || j.destination === 'memory'));
+    && typeof j.text === 'string' && (j.destination === 'agent-file' || j.destination === 'memory' || j.destination === 'check-candidate'));
+}
+
+// The correction tag that identifies a learn candidate across runs and
+// dispositions (v1.163.0): replaying a judgment never opens a second one.
+export function candidateTag(candidateId) {
+  return 'cand-' + createHash('sha256').update(String(candidateId)).digest('hex').slice(0, 12);
 }
 
 // Render a human/agent-readable markdown digest (the no-provider fallback).
