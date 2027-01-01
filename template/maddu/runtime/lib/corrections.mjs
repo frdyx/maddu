@@ -20,11 +20,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { link, mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/promises';
 
-export const MAX_TEXT_BYTES = 8 * 1024;
+const MAX_TEXT_BYTES = 8 * 1024;
 export const MAX_TAGS = 8;
 export const TAG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const VERDICTS = Object.freeze(['eliminated', 'prose', 'rejected']);
-export const STALE_TMP_MS = 60 * 60 * 1000;
+const STALE_TMP_MS = 60 * 60 * 1000;
 const DIGEST_RE = /^sha256:([0-9a-f]{64})$/;
 
 export class CorrectionError extends Error {
@@ -34,17 +34,17 @@ export class CorrectionError extends Error {
 // Normalise once, before hashing: CRLF (and a lone CR) → LF, trailing
 // whitespace of the whole text trimmed. The stored bytes are exactly the
 // hashed bytes.
-export function normalizeText(s) {
+function normalizeText(s) {
   return String(s ?? '').replace(/\r\n?/g, '\n').replace(/\s+$/u, '');
 }
 
-export function digestOf(normalized) {
+function digestOf(normalized) {
   return digestOfBytes(Buffer.from(normalized, 'utf8'));
 }
 
 // The digest of bytes AS STORED. Verification hashes the raw buffer: decoding
 // first would map distinct invalid bytes onto U+FFFD and call corruption intact.
-export function digestOfBytes(buf) {
+function digestOfBytes(buf) {
   return 'sha256:' + createHash('sha256').update(buf).digest('hex');
 }
 
@@ -74,7 +74,7 @@ export function checkText(raw, what = 'correction text') {
   return text;
 }
 
-export function feedbackDir(stateRoot) { return join(stateRoot, '.maddu', 'feedback'); }
+function feedbackDir(stateRoot) { return join(stateRoot, '.maddu', 'feedback'); }
 
 // Publish `normalized` at feedback/<hex>.md:
 //   temp file (wx) → write → fsync → close → link(temp, final).
