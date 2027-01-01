@@ -11,6 +11,39 @@ narrative summary.
 
 ---
 
+## [v1.159.0] · 2027-01-01 · kill means stopped
+
+**`maddu worker kill` did not stop anything.** It wrote an event, printed
+"killed" and dropped the worker from the running count, while the process kept
+going. It now stops the worker and the child processes it can find, checks that
+they are gone, and only then says so. The same goes for
+`POST /bridge/workers/<id>/kill` and `/kill` in the cockpit. The processes are
+ended at once, with no time to save.
+
+- **New: `maddu worker dismiss <id>`** (also `/dismiss` and
+  `POST /bridge/workers/<id>/dismiss`) does what `kill` used to do: it clears a
+  worker from the list and stops nothing.
+- **Kill refuses when it cannot identify the process**, and signals nothing:
+  workers that registered themselves, workers from another machine, reused
+  process ids, and workers started before this version. Each launch now records
+  what is needed to recognise the process later.
+- **"Not confirmed" is a result of its own.** A process that may belong to the
+  worker but cannot be verified is left alone, and the kill is not reported as
+  done. A failed kill stays visible in `worker list`, `worker show` and the
+  cockpit, and so does a heartbeat from a worker already killed or dismissed.
+- **Exit codes for `worker kill`:** 0 stopped or already ended, 1 not confirmed,
+  3 refused. Over the bridge: 200, 500 and 409.
+- **Event contract 1.23.0 to 1.24.0:** `WORKER_KILL_REQUESTED`,
+  `WORKER_KILL_FAILED` and `WORKER_DISMISSED` are new. `WORKER_KILLED` now
+  carries `confirmed: true`.
+
+**Older "killed" workers now show as `dismissed`.** Those events never proved
+that a process had stopped. No event is rewritten; only the reading changes.
+
+**Limits.** This is a stop button, not containment: a child that fully detached
+itself before the kill is not found. Any agent that can run Máddu commands can
+stop another worker. Tested on Windows and Linux; not yet run on macOS.
+
 ## [v1.158.3] · 2026-12-11 · unchecked is not met
 
 Three places where Máddu said more than it knew.

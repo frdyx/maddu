@@ -7,6 +7,22 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.159.0
+
+- **`maddu worker kill` now ends the process.** It used to change only the
+  record. A script that calls it to tidy the worker list should call
+  `maddu worker dismiss <id>` instead. The bridge has a matching
+  `POST /bridge/workers/<id>/dismiss`.
+- **Check the exit code.** `worker kill` returns 0 when the worker is stopped
+  or had already ended, 1 when that could not be confirmed, and 3 when it
+  refused and signalled nothing.
+- **Workers already running when you upgrade cannot be killed by Máddu.** They
+  have no launch record, so `kill` refuses. Stop them yourself, then use
+  `dismiss`.
+- **Older "killed" workers show as `dismissed`**, because those events never
+  proved that a process had stopped. Code that reads worker status needs to
+  know the new value.
+
 ### v1.158.0
 
 - **Worktree sessions record to the worktree's own spine.** A Claude Code
