@@ -205,6 +205,7 @@ export default {
   // free-text form out of telemetry: bin records a subcommand for this verb
   // only when it is on the list (see declaredSubcommand in bin/maddu.mjs).
   correct:      { tier: 'mutating',  autoTrigger: 'forbidden', surface: 'agent',     layer: 'core', readShapes: ['status'], subcommands: ['status', 'resolve'] },
+  check:        { tier: 'mutating',  autoTrigger: 'forbidden', surface: 'agent',     layer: 'core', readShapes: ['(bare)', 'list', 'run'], subcommands: ['list', 'run', 'baseline'] },
   // hooks install/remove write a HOST file (.claude/settings.json); `hooks fire`
   // is invoked by Claude Code's hook system (external), not a Máddu auto-trigger.
   hooks:        { tier: 'mutating',  autoTrigger: 'forbidden', surface: 'operator',  layer: 'core', readShapes: ['(bare)', 'status', 'list'] },

@@ -78,6 +78,10 @@
       "tags",
       "triggers"
     ],
+    "check": [
+      "id",
+      "json"
+    ],
     "checkpoint": [
       "apply",
       "by",

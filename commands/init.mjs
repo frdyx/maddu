@@ -40,6 +40,13 @@ const GITIGNORE_BLOCK = `
 !.maddu/lanes/
 .maddu/lanes/*
 !.maddu/lanes/catalog.json
+# The declared-checks ratchet allowance (v1.162.0) travels with the branch, so
+# raising it (a loosening) is a reviewable diff. Nothing else under state/.
+!.maddu/state/
+.maddu/state/*
+!.maddu/state/checks/
+.maddu/state/checks/*
+!.maddu/state/checks/baseline.json
 
 # Token paths — device-bound, must never be committed (also covered above).
 maddu/runtime/oauth/tokens/

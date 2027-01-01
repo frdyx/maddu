@@ -24,6 +24,9 @@ template/.maddu/
 # and the gate would report "nothing pinned" (a WARN, never green) on every
 # checkout that lacks it.
 !.maddu/config/tracked-sources.json
+# Declared checks (v1.162.0) are team config too: the declared-checks gate must
+# judge a fresh checkout / CI runner by the same checks.
+!.maddu/config/checks.json
 # Likewise the structural-mass baseline (the monolith ratchet floor) must ship so
 # the architecture-mass gate enforces "monoliths may only shrink" in CI.
 !.maddu/state/
@@ -31,6 +34,11 @@ template/.maddu/
 !.maddu/state/architecture/
 .maddu/state/architecture/*
 !.maddu/state/architecture/mass-baseline.json
+# The declared-checks ratchet allowance travels with the branch, so raising it
+# (a loosening) is always a reviewable diff (v1.162.0).
+!.maddu/state/checks/
+.maddu/state/checks/*
+!.maddu/state/checks/baseline.json
 .omc/
 
 # Brand and marketing assets are NOT part of the public repo.

@@ -255,7 +255,16 @@ export async function runGates(repoRoot, opts = {}) {
   // context (`plan new` passes { mode, goal, plan }); it can add keys, never
   // replace one the runner set, so a caller can't hand gates a different
   // repoRoot or spine than the one the receipts are written against.
-  const { onlyId, severity, phase = null, ctxExtra = null, emitEvents = true, ctx: ctxOverride = null, attribution = null, roots: rootsOverride = null } = opts;
+  // opts.spawn (v1.162.0) — the ONE grant that lets a gate start a process on
+  // the operator's behalf (today: declared-checks' `cmd` kind). The callers that
+  // may run commands pass their own name ('ci', 'doctor', 'done', 'trust',
+  // 'check'); everything else, the bridge and every library caller included,
+  // passes nothing. It reaches a gate as a SECOND argument built fresh for this
+  // call and frozen, never through ctx: ctx can be a caller's reused object
+  // (ctxOverride), gets ctxExtra keys, and is shared by every gate in the loop,
+  // so a grant kept there could outlive the call that gave it.
+  const { onlyId, severity, phase = null, ctxExtra = null, emitEvents = true, ctx: ctxOverride = null, attribution = null, roots: rootsOverride = null, spawn = null } = opts;
+  const grant = Object.freeze({ spawn: typeof spawn === 'string' && spawn ? spawn : null });
 
   // Build the gate execution context. Lazy-load spine/projections/verify
   // (matches commands/_spine.mjs:loadSpineLib resolution).
@@ -303,7 +312,7 @@ export async function runGates(repoRoot, opts = {}) {
       result = { ok: false, message: g.message, evidence: { duplicate: g.copies } };
     } else {
       try {
-        result = await g.run(ctx);
+        result = await g.run(ctx, grant);
       } catch (err) {
         result = { ok: false, message: `gate threw: ${err.message}`, evidence: { error: err.stack || String(err) } };
       }

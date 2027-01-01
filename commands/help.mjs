@@ -50,6 +50,7 @@ const ROSTER = [
       { name: '/maddu-orient',               line: 'Session-start briefing: goal progress, counters, timeline, handoff.', under: 'orient' },
       { name: '/maddu-handoff [<markdown> | show]', line: 'Set or show the curated "▶ RESUME HERE" cross-session handoff.', under: 'handoff set, handoff show' },
       { name: '/maddu-correct "<text>"',      line: "Record the operator's correction; it stays open until resolved (status · resolve).", under: 'correct, correct status, correct resolve' },
+      { name: '/maddu-check',                 line: 'Declared checks: list them, run them, or rewrite a ratchet allowance (a loosening).', under: 'check, check run, check baseline' },
       { name: '/maddu-blueprint',            line: 'Export a portable, variable-driven blueprint of how a project was built.', under: 'blueprint' },
     ],
   },

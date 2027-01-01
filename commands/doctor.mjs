@@ -313,6 +313,7 @@ async function runRepoChecks(repoRoot, label, gateOpts = {}) {
       severity: gateOpts.severity,
       emitEvents: true,
       roots: { workRoot: repoRoot, stateRoot: gateOpts.stateRoot || repoRoot },
+      spawn: 'doctor', // declared-checks may run cmd checks whose runIn names doctor (v1.162.0)
     });
     for (const run of result.runs) checks.push(gateRunToCheck(run, tagLabel));
     // State containment isn't a gate (no security-relevant invariant; it's

@@ -151,7 +151,7 @@ export default async function ciCmd(argv) {
   }
 
   // ── run the gates (headless: no spine writes from CI) ──────────────────────
-  const result = await gatesLib.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot) });
+  const result = await gatesLib.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot), spawn: 'ci' });
   const runs = result.runs;
 
   // ── pin ─────────────────────────────────────────────────────────────────--

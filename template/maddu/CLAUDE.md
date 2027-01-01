@@ -256,7 +256,7 @@ is a real verb you can call directly. Run `maddu help` for flags.
 - **Do the work:** `maddu slice` · `maddu slice-stop` · `maddu review` · `maddu advise` · `maddu suggest` · `maddu search` · `maddu task`
 - **Memory & learning:** `maddu memory` · `maddu correct` · `maddu learn` · `maddu skill` · `maddu blueprint` · `maddu debt` · `maddu evolve` · `maddu wiki`
 - **Tools (audited subprocess wrappers):** `maddu git` · `maddu test` · `maddu self-test` · `maddu format` · `maddu lint` · `maddu install`
-- **Capabilities & governance:** `maddu mcp` · `maddu plugin` · `maddu governance` · `maddu trust` · `maddu audit` · `maddu architecture` · `maddu model`
+- **Capabilities & governance:** `maddu mcp` · `maddu plugin` · `maddu governance` · `maddu trust` · `maddu audit` · `maddu check` · `maddu architecture` · `maddu model`
 - **Accounting:** `maddu cost` · `maddu log` · `maddu help`
 
 ## When you're stuck

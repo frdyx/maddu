@@ -7,6 +7,34 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.162.0
+
+- **New gate `declared-checks` and verb `maddu check`.** Checks are data in
+  `.maddu/config/checks.json`. Without that file the gate reports "skipped" and
+  nothing changes.
+- **A `cmd` check runs only where its `runIn` says** (`ci` by default). It
+  runs with a shell in your repository root, so review changes to
+  `checks.json` like code.
+- **Tracking the ratchet baseline.** New installs track
+  `.maddu/state/checks/baseline.json`. `maddu upgrade` does not edit your
+  `.gitignore`; to track the baseline in an existing install, replace the line
+  that ignores `.maddu` (`.maddu/` or `.maddu/*`) with these lines (git can't
+  re-include a file under an ignored folder, hence `.maddu/*`):
+
+  ```
+  .maddu/*
+  !.maddu/state/
+  .maddu/state/*
+  !.maddu/state/checks/
+  .maddu/state/checks/*
+  !.maddu/state/checks/baseline.json
+  ```
+
+  (`maddu check baseline` prints the same lines when git ignores the file.)
+- Library callers of `runGates`: gates now receive a second argument,
+  `{ spawn }`, frozen; pass `opts.spawn` only if your caller may run declared
+  `cmd` checks. [03-cli-reference.md](03-cli-reference.md)
+
 ### v1.161.0
 
 - **New verb `maddu correct`.** It records the operator's correction as an

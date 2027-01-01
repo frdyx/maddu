@@ -62,6 +62,7 @@ Files NOT prefixed `maddu-` are operator-owned and never touched.
 | `/maddu-orient` | Session-start briefing: goal + success-condition progress (✓/○/?) + curated handoff + trail. | `orient` |
 | `/maddu-handoff <set\|show>` | Curate the cross-session "▶ RESUME HERE" handoff surfaced by orient. | `handoff` |
 | `/maddu-correct "<text>"` | Record the operator's correction in their own words (text under `.maddu/feedback/`, digest on the spine); `status` lists open ones, `resolve` closes one. | `correct` |
+| `/maddu-check` | List the checks declared in `.maddu/config/checks.json`; `run` runs them (a `cmd` check only where its `runIn` says); `baseline` rewrites a ratchet allowance, which loosens the check. | `check` |
 | `/maddu-learn [run\|digest]` | Mine past sessions for failed→succeeded tool calls; distil project corrections to the brief + memory. | `learn` |
 
 One file per command, each ≤ 2 KB, all installed raw (no marker wrap — see

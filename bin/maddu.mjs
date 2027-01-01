@@ -11,7 +11,7 @@ const repoRoot = join(__dirname, '..');
 // Operational surface (additive — agents and operators use these to participate
 // in the spine without needing the bridge running):
 //   session, lane
-const COMMANDS = ['init', 'upgrade', 'doctor', 'start', 'stop', 'status', 'slice-stop', 'session', 'lane', 'approval', 'events', 'memory', 'mailbox', 'task', 'skill', 'worker', 'search', 'runtime', 'mcp', 'schedule', 'checkpoint', 'auth', 'import', 'export', 'workspace', 'global', 'spine', 'goal', 'phase', 'brief', 'sources', 'slice', 'review', 'register', 'help', 'suggest', 'team', 'pipeline', 'advise', 'cost', 'usage', 'git', 'test', 'self-test', 'format', 'lint', 'install', 'governance', 'log', 'plan', 'loop', 'coordinator', 'trust', 'bridges', 'audit', 'insights', 'plugin', 'orient', 'handoff', 'correct', 'learn', 'blueprint', 'debt', 'architecture', 'agents', 'focus', 'hooks', 'fleet', 'ci', 'autonomy', 'experience', 'evolve', 'model', 'wiki'];
+const COMMANDS = ['init', 'upgrade', 'doctor', 'start', 'stop', 'status', 'slice-stop', 'session', 'lane', 'approval', 'events', 'memory', 'mailbox', 'task', 'skill', 'worker', 'search', 'runtime', 'mcp', 'schedule', 'checkpoint', 'auth', 'import', 'export', 'workspace', 'global', 'spine', 'goal', 'phase', 'brief', 'sources', 'slice', 'review', 'register', 'help', 'suggest', 'team', 'pipeline', 'advise', 'cost', 'usage', 'git', 'test', 'self-test', 'format', 'lint', 'install', 'governance', 'log', 'plan', 'loop', 'coordinator', 'trust', 'bridges', 'audit', 'insights', 'plugin', 'orient', 'handoff', 'correct', 'check', 'learn', 'blueprint', 'debt', 'architecture', 'agents', 'focus', 'hooks', 'fleet', 'ci', 'autonomy', 'experience', 'evolve', 'model', 'wiki'];
 
 async function printVersion() {
   const v = JSON.parse(await readFile(join(repoRoot, 'version.json'), 'utf8'));
@@ -85,6 +85,7 @@ Commands:
   orient         Session-start briefing: goal + success-progress (run verify cmds) + handoff + trail. [--json] [--no-verify] (v1.6.0)
   handoff        Subcommands: set "<markdown>" | show. Curated "▶ RESUME HERE" cross-session handoff. (v1.6.0)
   correct        Record the operator's correction: "<text>" [--target] [--tag] | status [--json|--all|--verify] | resolve <id> --eliminated|--prose|--rejected. (v1.161.0)
+  check          Declared checks (.maddu/config/checks.json): [list] [--json] | run [--id] [--json] | baseline [--id]. (v1.162.0)
   learn          Mine past sessions for failed→succeeded tool calls; distil corrections. run | digest | scan | list | show | sync [--from-claude-memory] | retrieve. (v1.9.0; scan v1.87.0; vendor import v1.90.0)
   blueprint      Export a portable variable-driven handoff of how a project was built. [--slug a,b] [--repo p,p] [--full] (v1.12.0)
   debt           Ledger of deliberate-shortcut markers (maddu-debt: …); flags ones with no upgrade trigger. [--json] [--no-write] (v1.17.0)

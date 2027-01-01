@@ -9,7 +9,8 @@
 // remediation. WARN severity — advisory, never blocks.
 //
 // Durable, intentionally-tracked artifacts are allowlisted: config/, gates/,
-// skills/, plans/, wiki/, lanes/catalog.json, and an architecture mass-baseline.
+// skills/, plans/, wiki/, lanes/catalog.json, an architecture mass-baseline, and
+// the declared-checks baseline (state/checks/, v1.162.0).
 // gates/ joined in v1.157.0: discoverGates reads operator gates from there, so a
 // host that wants its gates reviewed and versioned has to track them in place.
 
@@ -25,6 +26,7 @@ const DURABLE_PREFIXES = [
   '.maddu/plans/',
   '.maddu/wiki/',
   '.maddu/state/architecture/', // architecture-mass ratchet baseline — durable
+  '.maddu/state/checks/', // declared-checks ratchet allowance (v1.162.0) — durable, reviewed in diffs
   '.maddu/anchors/', // witness PR 4 — OpenTimestamps payloads+proofs travel with the repo
 ];
 const DURABLE_EXACT = new Set(['.maddu/lanes/catalog.json']);

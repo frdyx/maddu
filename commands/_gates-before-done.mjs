@@ -71,7 +71,7 @@ export async function checkGatesBeforeDone(repoRoot, { force = false } = {}) {
 
     // emitEvents:false → the completion check writes NO GATE_RAN events (spine-
     // neutral; recording denials/gate-runs is a separate, deferred concern).
-    const res = await gatesLib.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot) });
+    const res = await gatesLib.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot), spawn: 'done' });
     const runs = res.runs || [];
     // Blocking mirrors `maddu ci`: only pinned-required gates block, and a repo
     // with NO pinned profile blocks on nothing (ci is green there without

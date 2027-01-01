@@ -383,12 +383,25 @@ export default async function orient(argv) {
   // v1.161.0 (corrections C1): open/closed correction counts, derived from the
   // spine events already loaded (no feedback files read). null = none exist,
   // and the line is not printed.
+  // v1.162.0 (C2): `declared` = open corrections some valid declared check
+  // names in its sources. Shown beside the counts, never counted as closed.
   let corrections = null;
   try {
     const corr = await loadLibOptional('corrections.mjs');
     if (corr && typeof corr.deriveCorrections === 'function') {
       const { items, counts } = corr.deriveCorrections(events);
-      if (items.length) corrections = counts;
+      if (items.length) {
+        corrections = { ...counts };
+        const dc = await loadLibOptional('declared-checks.mjs');
+        if (dc && typeof corr.declaredBy === 'function') {
+          const loaded = await dc.loadChecks(workRoot);
+          if (!loaded.error && loaded.checks) {
+            const by = corr.declaredBy(items, loaded.checks);
+            const declared = items.filter((i) => i.state === 'open' && by[i.id]).length;
+            if (declared) corrections.declared = declared;
+          }
+        }
+      }
     }
   } catch {}
 
@@ -566,7 +579,7 @@ export default async function orient(argv) {
   console.log(`  Sessions: ${counters.sessions}   Slices: ${counters.slices}   Pipelines: ${counters.pipelines}`);
   console.log(`  Workers: ${counters.workers}   Reviews: ${counters.reviews}   Checkpoints: ${counters.checkpoints}`);
   if (corrections) {
-    console.log(`  Corrections: ${corrections.open} open · ${corrections.eliminated} eliminated · ${corrections.prose} prose · ${corrections.rejected} rejected`);
+    console.log(`  Corrections: ${corrections.open} open · ${corrections.eliminated} eliminated · ${corrections.prose} prose · ${corrections.rejected} rejected${corrections.declared ? ` · ${corrections.declared} declared` : ''}`);
   }
 
   // Legible gate verdict (roadmap #9): only when there's something to act on.
