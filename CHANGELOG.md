@@ -11,6 +11,45 @@ narrative summary.
 
 ---
 
+## [v1.161.0] · 2027-01-01 · a correction is recorded until it's dealt with
+
+Slice C1 of the corrections-become-checks plan. `OPERATOR_FEEDBACK`, registered
+in v1.157.0 with no producer, gets its first one.
+
+- **`maddu correct "<text>"`** records the operator's correction in their own
+  words. The text goes to `.maddu/feedback/<sha256>.md` (plain text,
+  untracked, next to the spine; a worktree writes into the primary checkout),
+  published by an exclusive hard link and re-verified before the event is
+  appended. The spine gets only the digest. Empty text and text over 8 KiB are
+  refused. `--target <evt-id|path>` and up to 8 `--tag`s are optional.
+- **It stays open until dispositioned.** `maddu correct resolve <id>` closes it
+  with `--eliminated <commit>` (resolved in the work root), `--prose "<why>"`
+  or `--rejected "<why>"`. One disposition per correction unless
+  `--replace`; the latest wins and the history stays. Resolves are serialized
+  under `.maddu/state/corrections.lock`, so two concurrent resolves can't both
+  close one correction.
+- **`maddu correct status`** (read-only) lists open corrections and the counts;
+  `--all` adds closed ones and whether the resolving session is the one that
+  recorded the correction; `--verify` re-hashes the store and reports missing,
+  mismatched, orphan and stale temp files.
+- **The text stays out of telemetry.** A verb can now declare its real
+  `subcommands` in `commands/_tiers.mjs`; the invocation receipts and the
+  mutation witness record a subcommand for it only when it is on the list.
+  Before this, `maddu correct "stop"` would have stored `stop` as a
+  subcommand.
+- `maddu orient` shows `Corrections: N open · N eliminated · N prose · N rejected`
+  once any correction exists. New slash command `/maddu-correct` and an intent
+  row: the agent records the operator's exact words and never resolves a
+  correction on its own.
+- The `OPERATOR_FEEDBACK` disposition is now `active`. The verb budget is
+  raised 73 → 74 for `correct` (attributed in `docs/audit/governance-budget.json`).
+  No event-contract change.
+- Test: `scripts/test/correct-intake.mjs` (64 rows: round trip, dedupe,
+  dispositions, verify, host kinds, worktree, orient, privacy across receipts,
+  witness, spine and OTEL export, concurrency, rejections).
+
+---
+
 ## [v1.160.1] · 2027-01-01 · the shipped briefs say what's true
 
 Documentation only, in the brief and command templates every install receives

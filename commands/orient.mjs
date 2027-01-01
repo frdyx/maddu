@@ -380,6 +380,18 @@ export default async function orient(argv) {
     checkpoints: countType('CHECKPOINT_CREATED'),
   };
 
+  // v1.161.0 (corrections C1): open/closed correction counts, derived from the
+  // spine events already loaded (no feedback files read). null = none exist,
+  // and the line is not printed.
+  let corrections = null;
+  try {
+    const corr = await loadLibOptional('corrections.mjs');
+    if (corr && typeof corr.deriveCorrections === 'function') {
+      const { items, counts } = corr.deriveCorrections(events);
+      if (items.length) corrections = counts;
+    }
+  } catch {}
+
   // Typed recent timeline (last 3 milestone events).
   const timeline = events
     .filter((e) => TIMELINE_TYPES[e.type])
@@ -451,7 +463,7 @@ export default async function orient(argv) {
       // the three whole-run refusals keep their own single-key shapes
       // (`{unsupported}` / `{suppressed}` / `{stale}`).
       proofs,
-      counters, timeline,
+      counters, corrections, timeline,
       handoff: handoff ? { body: handoff.body, setAt: handoff.setAt } : null,
       recentSliceStops: trail, openApprovals: approvals.length, activeClaims: claims.length,
       decisionPending,
@@ -553,6 +565,9 @@ export default async function orient(argv) {
   console.log(`\n${C.dim}${RULE}${C.reset}\n${C.bold}COUNTERS${C.reset}\n${C.dim}${RULE}${C.reset}`);
   console.log(`  Sessions: ${counters.sessions}   Slices: ${counters.slices}   Pipelines: ${counters.pipelines}`);
   console.log(`  Workers: ${counters.workers}   Reviews: ${counters.reviews}   Checkpoints: ${counters.checkpoints}`);
+  if (corrections) {
+    console.log(`  Corrections: ${corrections.open} open · ${corrections.eliminated} eliminated · ${corrections.prose} prose · ${corrections.rejected} rejected`);
+  }
 
   // Legible gate verdict (roadmap #9): only when there's something to act on.
   // Failures show id + severity + the spine event id + the exact repro — never

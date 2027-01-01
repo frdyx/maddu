@@ -61,6 +61,7 @@ Shipped in `MADDU.md` (full), with compact copies in `CLAUDE.md` and
 | "what slash commands exist", "show me the surface" | `/maddu-help` |
 | "cancel", "stop the slice" | `/maddu-cancel` |
 | "remember this", "note that …" | `/maddu-note` |
+| "don't do X again", "I'm correcting you", "record this correction", "which corrections are still open" | `/maddu-correct` |
 | "what skill should I use for …" | `/maddu-skill` |
 | "test Máddu itself", "run the framework test suite", "self-test" | `/maddu-self-test` |
 

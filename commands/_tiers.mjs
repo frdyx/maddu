@@ -47,6 +47,13 @@
 // in the verb's source (stale claim = FAIL) and scans its arm with the
 // mutation-signal heuristics (WARN). Shapes affect ONLY the witness guard —
 // never the Rule-9 trigger gauntlet, which stays keyed on the verb tier.
+//
+// `subcommands` (v1.161.0, corrections C1): optional. A verb whose first
+// argument can be free operator text (`maddu correct "stop"`) lists its real
+// subcommands here. The invocation receipts and the mutation witness then
+// record a subcommand for that verb only when it is on the list, and null
+// otherwise, so the text never reaches telemetry. Verbs without the list keep
+// the token-shape rule.
 
 export default {
   agents:       { tier: 'mutating',  autoTrigger: 'forbidden', surface: 'operator',  layer: 'core', readShapes: ['(bare)', 'detect', 'status', 'list'] },
@@ -193,6 +200,11 @@ export default {
   // v1.6.0 — curated cross-session handoff. `set` writes a HANDOFF_SET event;
   // mutating, operator/agent-explicit.
   handoff:      { tier: 'mutating',  autoTrigger: 'forbidden', surface: 'agent',     layer: 'core', readShapes: ['show'] },
+  // v1.161.0 (corrections C1) — `correct "<text>"` and `resolve` append
+  // OPERATOR_FEEDBACK; `status` is a pure read. `subcommands` keeps the
+  // free-text form out of telemetry: bin records a subcommand for this verb
+  // only when it is on the list (see declaredSubcommand in bin/maddu.mjs).
+  correct:      { tier: 'mutating',  autoTrigger: 'forbidden', surface: 'agent',     layer: 'core', readShapes: ['status'], subcommands: ['status', 'resolve'] },
   // hooks install/remove write a HOST file (.claude/settings.json); `hooks fire`
   // is invoked by Claude Code's hook system (external), not a Máddu auto-trigger.
   hooks:        { tier: 'mutating',  autoTrigger: 'forbidden', surface: 'operator',  layer: 'core', readShapes: ['(bare)', 'status', 'list'] },

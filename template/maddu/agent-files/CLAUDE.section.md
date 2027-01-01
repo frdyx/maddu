@@ -67,6 +67,7 @@ via `coordinator --runtime <name>` when a runtime is registered — see
 | "note that …", "remember this" | `/maddu-note` |
 | "search …", "find …", "look up …" | `/maddu-search` |
 | "what do we know about …", "recall …", "memory" | `/maddu-memory` |
+| "don't do X again", "I'm correcting you", "record this correction", "which corrections are still open" | `/maddu-correct` (→ `correct "<operator's exact words>"`; `correct status` lists open ones) |
 | "tasks", "to-do", "what's on the board" | `/maddu-task` |
 | "test Máddu itself", "run the framework test suite", "self-test" | `/maddu-self-test` |
 | "run tests", "test the project", "verify project tests", "adaptive tests" | `/maddu-test` |
