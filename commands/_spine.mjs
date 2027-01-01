@@ -98,6 +98,24 @@ export async function resolveWorkAndStateRoots(paths) {
   return found ? { workRoot: found, stateRoot: found, redirected: false } : null;
 }
 
+// The {workRoot, stateRoot} pair a command hands `runGates` (v1.160.0). The
+// runner no longer reads the cwd (system1 RT16-3): a library caller standing
+// in another folder got a pair judging that folder. A COMMAND judges the
+// checkout it stands in, so it resolves the pair here and passes it. Accepted
+// only when one leg is the root the command is about to judge; otherwise the
+// equal pair, which is what the runner does on its own.
+export async function gateRootsFor(repoRoot) {
+  try {
+    const paths = await import(pathToFileURL(join(await resolveLibDir(), 'paths.mjs')).href);
+    const pair = await resolveWorkAndStateRoots(paths);
+    if (pair && typeof pair.workRoot === 'string' && pair.workRoot
+      && (pair.stateRoot === repoRoot || pair.workRoot === repoRoot)) {
+      return { workRoot: pair.workRoot, stateRoot: pair.stateRoot };
+    }
+  } catch {}
+  return { workRoot: repoRoot, stateRoot: repoRoot };
+}
+
 // Resolve the acting session id for a command. Precedence:
 //   1. explicit --session <id> flag
 //   2. $MADDU_SESSION_ID env var

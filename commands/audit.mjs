@@ -37,6 +37,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseFlags } from './_args.mjs';
 import { findRepoRoot, findStateRoot } from './_resolve.mjs';
+import { gateRootsFor } from './_spine.mjs';
 import { exists } from './_libroot.mjs';
 
 const ANSI = {
@@ -627,21 +628,26 @@ export default async function audit(argv) {
 
   const checks = [];
 
+  // The pair every other command hands the runner (Codex R1 #4, v1.160.0):
+  // the runner no longer pairs repoRoot with the cwd, so an audit gate in an
+  // attached worktree would otherwise get the worktree as its state root.
+  const gateRoots = await gateRootsFor(repoRoot);
+
   // Reusable gates.
-  if (!sub || sub === 'events') checks.push(...await runGateChecks(repoRoot, GATE_IDS.events));
-  if (!sub || sub === 'commands') checks.push(...await runGateChecks(repoRoot, GATE_IDS.commands));
-  if (!sub || sub === 'cockpit') checks.push(...await runGateChecks(repoRoot, GATE_IDS.cockpit));
-  if (!sub || sub === 'docs') checks.push(...await runGateChecks(repoRoot, GATE_IDS.docs));
-  if (!sub || sub === 'defaults') checks.push(...await runGateChecks(repoRoot, GATE_IDS.defaults));
-  if (!sub || sub === 'brief') checks.push(...await runGateChecks(repoRoot, GATE_IDS.brief));
-  if (!sub || sub === 'architecture') checks.push(...await runGateChecks(repoRoot, GATE_IDS.architecture));
-  if (!sub || sub === 'mass') checks.push(...await runGateChecks(repoRoot, GATE_IDS.mass));
-  if (!sub || sub === 'generated') checks.push(...await runGateChecks(repoRoot, GATE_IDS.generated));
+  if (!sub || sub === 'events') checks.push(...await runGateChecks(repoRoot, GATE_IDS.events, gateRoots));
+  if (!sub || sub === 'commands') checks.push(...await runGateChecks(repoRoot, GATE_IDS.commands, gateRoots));
+  if (!sub || sub === 'cockpit') checks.push(...await runGateChecks(repoRoot, GATE_IDS.cockpit, gateRoots));
+  if (!sub || sub === 'docs') checks.push(...await runGateChecks(repoRoot, GATE_IDS.docs, gateRoots));
+  if (!sub || sub === 'defaults') checks.push(...await runGateChecks(repoRoot, GATE_IDS.defaults, gateRoots));
+  if (!sub || sub === 'brief') checks.push(...await runGateChecks(repoRoot, GATE_IDS.brief, gateRoots));
+  if (!sub || sub === 'architecture') checks.push(...await runGateChecks(repoRoot, GATE_IDS.architecture, gateRoots));
+  if (!sub || sub === 'mass') checks.push(...await runGateChecks(repoRoot, GATE_IDS.mass, gateRoots));
+  if (!sub || sub === 'generated') checks.push(...await runGateChecks(repoRoot, GATE_IDS.generated, gateRoots));
   // The acceptance gate reads the SHARED spine (funnel r3 #2, explicit pair
   // per r4): from an attached worktree the proof record lives at the
   // pointer's target while the digests describe the tree the operator is
-  // standing in; every other audit check here is checkout-scoped and keeps
-  // `repoRoot` alone.
+  // standing in. The other audit checks get gateRootsFor(repoRoot), the pair
+  // every command passes; their coherence gates read the framework source.
   if (!sub || sub === 'acceptance') {
     try {
       checks.push(...await runGateChecks(repoRoot, GATE_IDS.acceptance,

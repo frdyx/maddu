@@ -11,6 +11,59 @@ narrative summary.
 
 ---
 
+## [v1.160.0] · 2027-01-01 · gate loading can't be hijacked
+
+Batch 1 of system1's upstream brief (its D3 findings RT13-5, RT14-1, RT15-1,
+RT16-3, RT16-4, RT17-4). system1 worked around each of these on its own side.
+
+- **A gate folder holds only gates.** A `.mjs` in `gates/builtin/` or
+  `.maddu/gates/` that exports no gate used to be skipped silently, after its
+  top-level code had run. It is now a load error and fails `doctor`
+  ("exports no gate"). The loaded gate is a copy, so a file imported later
+  can't swap the `run` the runner holds.
+- **`--gate <id>` imports one file.** `runGates({ onlyId })` imports only
+  `<id>.mjs` from each folder. Before, it imported every file in both folders
+  to learn their ids, so any stray file ran on every `slice-stop`
+  (`slice-scope`, `completion-claim`) and every `audit` check. An operator gate
+  whose file is named otherwise is still found: with no builtin and no operator
+  file of that name, only `.maddu/gates/` is scanned. A phase run still imports
+  everything, so a gate file that won't load still fails `plan new` (v1.157.0).
+- **One id, one gate.** "Later-loaded with the same id wins" is gone. Two files
+  exporting one id fail as a duplicate (severity critical), naming both files
+  and their digests. An operator gate replaces a builtin only when its file is
+  named `<id>.mjs` and `maddu.json` `gates.overrides["<id>"]` holds its
+  `sha256:` digest. This is a breaking change for a host that shadows a builtin
+  today: its `doctor` fails until it pins the file (operator decision,
+  2026-11-03).
+- **What runs is what was checked.** An operator file named after a builtin is
+  hashed and compared with its pin before it is imported, so an unpinned or
+  mismatched override never runs its top-level code, and a file that restores
+  the pinned bytes while it loads is refused. Operator files are imported
+  through a URL keyed by their digest, so a changed file is never served from
+  the module cache, and a file that changed while it loaded is refused. A
+  `--gate <id>` run reports the load error of every file it imported (it used
+  to drop a non-gate `<id>.mjs` and report zero failures). The
+  `audit-ledger-coherent` gate checks the ledger against the builtin gate ids
+  without importing any operator file; an operator file name no longer counts
+  as a registered gate. Pins are read once, before any operator file runs, and
+  an override that was never imported fails every phase run.
+- **The runner never reads the cwd.** It used to pair `repoRoot` with whatever
+  `resolveRoots(process.cwd())` returned when either leg matched, so a library
+  caller standing in another folder with `MADDU_STATE_ROOT` set had that folder
+  judged, and the verdict landed on the host spine. `ctx.roots` now comes from
+  `opts.roots`, otherwise `{ repoRoot, repoRoot }`. The verbs that judge their
+  own checkout (`ci`, `trust`, `plan new`'s pre-plan gates, `goal done` /
+  `plan complete`, `slice-stop`, every `audit` check) resolve the pair themselves
+  (`commands/_spine.mjs` `gateRootsFor`), so the CLI behaves as before.
+
+Tests: `gate-loading-hijack` (new) 3/13 on 1.157.0, 28/0 now.
+`audit-traceability` 2.4 now pins its override, and a new row checks that an
+unpinned one fails. Three `acceptance-proven-gate` rows that relied on the cwd
+pass the pair explicitly. Codex review R1 (2027-01-01): 4 major, 1 minor, all
+fixed red-first (rows E1-E6: 19/9 before, 28/0 after). Verify round R2: R1 #2,
+#4, #5 closed; two gaps in #1/#3 and two regressions of the R1 fix found and
+fixed red-first (rows E7-E9: 29/4 before, 33/0 after).
+
 ## [v1.159.0] · 2027-01-01 · kill means stopped
 
 **`maddu worker kill` did not stop anything.** It wrote an event, printed

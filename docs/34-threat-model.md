@@ -450,7 +450,9 @@ them and then truthfully report "the suite is green". Variants: alter an
 assertion; mark tests skipped; narrow the runner's scope; delete a test
 file; drop a gate id from `requiredGates`; downgrade a gate's severity;
 drop an operator gate under `.maddu/gates/` that shadows a builtin by id
-(`lib/gates.mjs` — later wins); or edit `verify.mjs`/`gates.mjs` so the
+(through v1.159.0 `lib/gates.mjs` let the later file win; since v1.160.0 a
+shadow fails as a duplicate unless `maddu.json` `gates.overrides` pins its
+digest, and a tracked `maddu.json` puts that pin in a PR diff); or edit `verify.mjs`/`gates.mjs` so the
 verdict logic itself lies. **This is the "actor is the sole witness"
 failure in its purest form** — the actor moves the yardstick and then
 reads it.
@@ -471,8 +473,9 @@ repo's required set, because an actor who can edit the pinned files can
 re-pin them too; `critical` would falsely lend it trust-boundary weight.
 Note that `maddu ci pin` only accepts fail-capable gates, so a warn gate
 CANNOT be promoted to required; an operator who wants a blocking variant
-must shadow it with a fail-capable operator gate under `.maddu/gates/` —
-a local-only mechanism with its own caveats (below). It reports four drift classes:
+must shadow it with a fail-capable operator gate under `.maddu/gates/`,
+named `tracked-source-drift.mjs` and pinned by digest in `maddu.json`
+`gates.overrides` (v1.160.0) — a local-only mechanism with its own caveats (below). It reports four drift classes:
 `changed`, `missing`, `unpinned` (a NEW file matching a *pinned pattern*),
 and `removed` (a pinned file no longer declared — which is what stops
 "delete the test *and* drop it from the pin set" reading clean). A pin
@@ -593,7 +596,10 @@ same breath: the guarantee is scoped to the **declared sets** and to the
   opt out of that blind spot: `maddu-state-untracked` accepts a tracked
   `.maddu/gates/`, so re-including it in `.gitignore` (`!.maddu/gates/`)
   puts every gate file, a shadow included, in `git status`, PR diffs and
-  CODEOWNERS' reach. The default install still ignores it.
+  CODEOWNERS' reach. The default install still ignores it. Since v1.160.0 an
+  unpinned shadow is no longer silent at all: it fails `doctor` as a
+  duplicate id, and the pin that makes it legitimate lives in the tracked
+  `maddu.json`.
 - **The PreToolUse hook does not participate.** It decides on ritual state
   only and is fail-open by law (`lib/discipline.mjs`); it does not know
   which file is being edited. An actor able to disable or modify the hook

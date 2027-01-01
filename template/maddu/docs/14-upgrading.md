@@ -7,6 +7,27 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.160.0
+
+- **A shadowed builtin fails `doctor`.** If a file in `.maddu/gates/` exports
+  the id of a builtin gate, `doctor` now fails with "gate id … is defined by 2
+  files". To keep the override, name the file `<id>.mjs` and pin it in
+  `maddu.json`; the failure message prints the digest:
+  `{ "gates": { "overrides": { "<id>": "sha256:…" } } }`. Re-pin after every
+  edit. Otherwise delete the file.
+- **Non-gate files in a gate folder fail `doctor`.** Move helper modules out of
+  `.maddu/gates/` and import them from there.
+- **Name a gate's file after its id.** `doctor --gate <id>` imports only
+  `<id>.mjs`. A gate named otherwise still runs, at the cost of importing the
+  whole `.maddu/gates/` folder.
+- **Calling `runGates` from your own code:** pass `roots: { workRoot, stateRoot }`
+  if a gate should judge a checkout other than `repoRoot`. The runner no longer
+  works the pair out from the process's current folder.
+- What this lets a host delete: a wrapper that ran one gate by importing only
+  its file (system1 `runOneGate`), and checks that no `.maddu/gates/` file
+  claims a builtin id (system1 `checkGateClaims`, `verifyGates`).
+  [20-governance.md](20-governance.md#how-gates-load-v11600)
+
 ### v1.159.0
 
 - **`maddu worker kill` now ends the process.** It used to change only the
