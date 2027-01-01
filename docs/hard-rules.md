@@ -46,7 +46,7 @@ Every piece of state Máddu writes is one of:
 
 No SQLite. No embedded DB. No hosted DB. No binary blobs masquerading as state. If you can't `cat` it and understand it, Máddu didn't write it.
 
-**Why:** Auditability with `cat`. Backup with `cp`. Portability with `git`. Recovery without specialized tooling.
+**Why:** Auditability with `cat`. Backup and portability with `cp`. Recovery without specialized tooling.
 
 ## 2. Append-only event spine
 

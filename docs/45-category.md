@@ -13,8 +13,10 @@ Four words, each load-bearing:
 - **Local-first** — the record and the rules live in *your* repo, on *your*
   disk. Operationally: **delete `.maddu/` and Máddu is gone.** No account to
   close, no tenant to offboard, no export request to file. The corollary is
-  just as operational: `git clone` the repo and the governance history comes
-  with it.
+  just as operational: the history stays on that disk. Git ignores the event
+  log by default, so `git clone` brings the code and not the record. Sharing
+  the record through the repo's own git remote is opt-in
+  ([team sync](49-team-sync.md)).
 - **Cooperative** — the agent *calls* Máddu; Máddu never sits in the LLM
   request path and never touches your keys. There is no proxy to route
   through, no gateway holding credentials, no traffic to intercept.
@@ -27,7 +29,7 @@ Four words, each load-bearing:
   Máddu is agent-agnostic by construction; the spine outlives every harness
   that writes to it.
 - **Governance** — not observation. Lanes hold exclusive ownership, approvals
-  hold risky changes, gates hold slices to a deterministic standard, and every
+  hold risky changes, gates check the work against deterministic rules, and every
   decision is one line on an append-only record you can `tail`.
 
 ## What it is, by contrast

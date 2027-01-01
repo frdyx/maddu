@@ -11,6 +11,44 @@ narrative summary.
 
 ---
 
+## [v1.158.3] · 2026-12-11 · unchecked is not met
+
+Three places where Máddu said more than it knew.
+
+**`maddu orient --no-verify` reported success conditions as met when it had
+checked none.** The flag skips every condition, and orient then printed "all N
+verifiable success condition(s) met", showed a pending close/release decision,
+and returned `allMet: true` and `decisionPending: true` in `--json`. The
+aggregate asked "is nothing pending?", which is also true of a run that checked
+nothing. It now asks "did every verifiable condition report met?".
+
+- Text: the card reads "goal not checked (--no-verify)" and the last line says
+  how many conditions were not checked. It no longer says "met" or "ready".
+- `--json`: `allMet` is `false`, `decisionPending` no longer follows from
+  unchecked conditions, and a new `skippedCount` field tells "not checked"
+  apart from "not met".
+- Runs that do check behave as before. The cached result, the spine receipts and
+  the cockpit were never affected: a `--no-verify` run writes none of them.
+- The `/maddu-orient` command text told agents to read `allMet` from a
+  `--no-verify` run. It now says to report that state as not checked.
+
+**The docs said the governance history comes with `git clone`.** By default it
+doesn't: `maddu init` git-ignores the event log, and the
+`maddu-state-untracked` gate fails a repo that commits it. Team sync is the
+opt-in way to share it through git. Corrected in the README,
+`docs/45-category.md`, `docs/15-architecture.md`, `docs/hard-rules.md` and
+`docs/13-troubleshooting.md` (which advised restoring a missing segment from git
+history), and in the `template/maddu/docs` mirrors.
+
+**The README promised more checking than happens.** It said "an agent's word
+never has to be taken on faith" and "every slice checked by a gate". The threat
+model is narrower: Máddu is a cooperative record inside the repository's own
+authority, the only gate every slice-stop runs is a warn-level wording check,
+and relaxed mode doesn't require slice-stops at all. The README now says you can
+check what an agent claims against what was recorded, with work closed in slices
+with a recorded stop, and gates you run locally or in CI. `docs/45-category.md`
+and the builder diagram use the same wording.
+
 ## [v1.158.2] · 2026-12-02 · the record leads
 
 Documentation only. The README headline now leads with what Máddu is for: "Your

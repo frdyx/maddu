@@ -323,7 +323,7 @@ export default async function orient(argv) {
   } else {
     result = evalSuccess(goal, repoRoot, runVerify);
   }
-  const { evaluated, metCount, verifiable, pendingCount, allMet } = result;
+  const { evaluated, metCount, verifiable, pendingCount, skippedCount, allMet } = result;
   // Cache the freshly-evaluated snapshot so the bridge can render the same
   // ✓/○/? without ever spawning a verify command on an HTTP GET. Only when
   // verify actually ran — never overwrite a real result with skipped states.
@@ -439,7 +439,11 @@ export default async function orient(argv) {
     process.stdout.write(JSON.stringify({
       project, branch, phase: phaseName, updated,
       goal: goal ? { objective: goal.objective, constraints: goal.constraints || [] } : null,
-      success: evaluated, metCount, verifiable, allMet,
+      success: evaluated, metCount, verifiable,
+      // Additive: conditions this invocation did not run (--no-verify). With
+      // any of these, `allMet: false` means "not checked", not "not met".
+      skippedCount,
+      allMet,
       // Additive (PR-2 W1). A JSON-safe ordered array mapped to the CURRENT
       // conditions — never the derivation's Map, which serializes to `{}` and
       // would read as "no proofs" to every consumer. `null` when this
@@ -503,8 +507,10 @@ export default async function orient(argv) {
     } else {
       parts.push(`${C.dim}gates: none run yet${C.reset}`);
     }
-    parts.push(goal ? `goal ${metCount}/${success.length} met` : `${C.unver}no goal${C.reset}`);
-    parts.push(decisionPending ? `${C.bold}▸ decision pending${C.reset}` : (pendingCount ? `▸ ${pendingCount} pending` : `${C.met}▸ ready${C.reset}`));
+    parts.push(!goal ? `${C.unver}no goal${C.reset}`
+      : skippedCount ? `${C.dim}goal not checked (--no-verify)${C.reset}`
+        : `goal ${metCount}/${success.length} met`);
+    parts.push(decisionPending ? `${C.bold}▸ decision pending${C.reset}` : (pendingCount ? `▸ ${pendingCount} pending` : skippedCount ? `▸ ${skippedCount} not checked` : `${C.met}▸ ready${C.reset}`));
     console.log(`  ${parts.join(`${C.dim}  ·  ${C.reset}`)}`);
   }
 
@@ -596,6 +602,8 @@ export default async function orient(argv) {
   console.log(`\n  ${C.dim}open approvals: ${approvals.length}  ·  active lane claims: ${claims.length}${C.reset}`);
   if (allMet) {
     console.log(`\n  ${C.met}✓ all ${verifiable} verifiable success condition(s) met.${C.reset} Consider: review the work, then close the goal / cut a release.`);
+  } else if (skippedCount) {
+    console.log(`\n  ${C.dim}→ ${skippedCount} success condition(s) not checked (--no-verify). Run maddu orient to check them.${C.reset}`);
   } else if (success.length) {
     console.log(`\n  ${C.dim}→ ${pendingCount} pending. Pick the next slice from the handoff above.${C.reset}`);
   }

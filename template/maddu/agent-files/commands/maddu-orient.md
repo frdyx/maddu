@@ -16,9 +16,12 @@ orchestrator status.
    — verbatim. Its sections (header · GOAL + success ✓/○/? · CONSTRAINTS ·
    COUNTERS · RECENT TIMELINE · HANDOFF — RESUME HERE) are the briefing; never
    summarize them away or paraphrase the success marks.
-3. Also run `./maddu/run orient --json` (you may pass `--no-verify` to avoid
-   re-running the verify commands) to read the structured state — specifically
-   `decisionPending`, `allMet`, and the `handoff.body`.
+3. Also run `./maddu/run orient --json` to read the structured state —
+   specifically `decisionPending`, `allMet`, and the `handoff.body`. With
+   `--no-verify` nothing is checked: `allMet` is `false` and `skippedCount`
+   says how many conditions were not run. Then take the success state from
+   step 1 if that run verified them; otherwise report it as not checked, never
+   as met or unmet.
 
 ## Synthesis (after the verbatim block)
 
