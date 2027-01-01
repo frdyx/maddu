@@ -88,7 +88,13 @@ code it trusts, and keeps them to that:
   ```
 
   Any change to the file breaks the pin, and the duplicate fails again until
-  you re-pin. The failure message prints the digest to pin.
+  you re-pin. The failure message prints the digest to pin. The pin is
+  checked before the file is imported: an unpinned or mismatched
+  `<builtin>.mjs` never runs any of its code.
+- **What runs is what was checked.** Operator gate files are imported through
+  a URL keyed by their digest and re-hashed afterwards, so an edited file is
+  never served from an earlier import, and a file that changed while it loaded
+  fails. A `--gate <id>` run reports the load error of any file it imported.
 - **Roots come from the caller.** A gate that reads the working tree uses
   `ctx.roots = { workRoot, stateRoot }`. The runner takes the pair from
   `runGates(repoRoot, { roots })` and otherwise uses `repoRoot` for both. It

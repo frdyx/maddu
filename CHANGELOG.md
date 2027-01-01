@@ -35,20 +35,31 @@ RT16-3, RT16-4, RT17-4). system1 worked around each of these on its own side.
   `sha256:` digest. This is a breaking change for a host that shadows a builtin
   today: its `doctor` fails until it pins the file (operator decision,
   2026-11-03).
+- **What runs is what was checked.** An operator file named after a builtin is
+  hashed and compared with its pin before it is imported, so an unpinned or
+  mismatched override never runs its top-level code, and a file that restores
+  the pinned bytes while it loads is refused. Operator files are imported
+  through a URL keyed by their digest, so a changed file is never served from
+  the module cache, and a file that changed while it loaded is refused. A
+  `--gate <id>` run reports the load error of every file it imported (it used
+  to drop a non-gate `<id>.mjs` and report zero failures). The
+  `audit-ledger-coherent` gate learns the registered ids without importing any
+  operator file (new `registeredGateIds`).
 - **The runner never reads the cwd.** It used to pair `repoRoot` with whatever
   `resolveRoots(process.cwd())` returned when either leg matched, so a library
   caller standing in another folder with `MADDU_STATE_ROOT` set had that folder
   judged, and the verdict landed on the host spine. `ctx.roots` now comes from
   `opts.roots`, otherwise `{ repoRoot, repoRoot }`. The verbs that judge their
   own checkout (`ci`, `trust`, `plan new`'s pre-plan gates, `goal done` /
-  `plan complete`, `slice-stop`) resolve the pair themselves
+  `plan complete`, `slice-stop`, every `audit` check) resolve the pair themselves
   (`commands/_spine.mjs` `gateRootsFor`), so the CLI behaves as before.
 
-Tests: `gate-loading-hijack` (new) 3/13 on 1.157.0, 17/0 now.
+Tests: `gate-loading-hijack` (new) 3/13 on 1.157.0, 28/0 now.
 `audit-traceability` 2.4 now pins its override, and a new row checks that an
 unpinned one fails. Three `acceptance-proven-gate` rows that relied on the cwd
-pass the pair explicitly. Codex funnel owed: Codex was over its usage limit
-on 2026-11-03.
+pass the pair explicitly. Codex review R1 (2027-01-01): 4 major, 1 minor, all
+fixed red-first; the 11 new rows fail on the first version of this change
+(19/9) and pass now.
 
 ## [v1.159.0] · 2027-01-01 · kill means stopped
 

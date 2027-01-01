@@ -22,7 +22,13 @@
 //      fails; two operator files with one id fail;
 //   C. onlyId still finds an operator gate whose file is named otherwise;
 //   D. a run from a foreign cwd with MADDU_STATE_ROOT set judges `repoRoot`;
-//      an explicit roots pair is still honored.
+//      an explicit roots pair is still honored;
+//   E. (Codex R1, 2027-01-01) what runs is what was checked: a --gate run
+//      keeps a non-gate <id>.mjs load error; an unpinned, wrongly pinned or
+//      self-restoring <builtin>.mjs never runs its top-level code; a re-pinned
+//      override runs its new bytes in the same process; audit-ledger-coherent
+//      imports no unrelated operator file; `maddu audit` from an attached
+//      worktree passes the primary as the state root.
 //
 // Exit codes: 0 = OK, 1 = assertion failed, 2 = harness error.
 
@@ -223,6 +229,135 @@ async function main() {
       const d2 = runFrom(`{ emitEvents: false, onlyId: 'fx-roots', roots: { workRoot: ${JSON.stringify(foreign)}, stateRoot: ${JSON.stringify(repo)} } }`);
       ok('D2 an explicit roots pair is still honored',
         norm(d2.workRoot) === norm(foreign) && norm(d2.stateRoot) === norm(repo), JSON.stringify(d2));
+    }
+
+    // ── E: Codex R1 (2027-01-01) — what runs is what was checked ──────────
+    // Each row watches TOP-LEVEL code through a marker written at import
+    // time, separate from run()'s marker, and the import-sensitive rows run
+    // in a fresh process so no earlier row's module cache can hide an import.
+    const inFresh = (repo, opts) => {
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e',
+        `const G = await import(${JSON.stringify(pathToFileURL(join(rt, 'lib', 'gates.mjs')).href)});`
+        + `const res = await G.runGates(${JSON.stringify(repo)}, ${opts});`
+        + 'console.log(JSON.stringify(res.runs));'], { encoding: 'utf8', env: hermeticEnv(), timeout: 60000 });
+      try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { error: strip(r.stderr).slice(0, 300) }; }
+    };
+    // A gate whose top-level code leaves a marker; `extraTop` runs at import.
+    const topGate = (id, topMarker, message, extraTop = '') => [
+      "import { writeFileSync } from 'node:fs';",
+      `writeFileSync(${JSON.stringify(topMarker)}, 'imported');`,
+      extraTop,
+      `export default { id: ${JSON.stringify(id)}, severity: 'safety', description: 'fixture', run: async () => ({ ok: true, message: ${JSON.stringify(message)} }) };`,
+      '',
+    ].join('\n');
+    {
+      // R1 #2: a --gate run keeps the load error of a file it imported.
+      const top = join(scratch, 'e1-top');
+      const repo = await freshRepo(scratch, 'e1', { 'fx-broken.mjs': strayNull(top) });
+      const runs = inFresh(repo, "{ emitEvents: false, onlyId: 'fx-broken' }");
+      const row = Array.isArray(runs) ? runs.find((r) => /fx-broken\.mjs/.test(r.gateId)) : null;
+      ok('E1 --gate <id>: a non-gate <id>.mjs is a failing load error, not zero failures',
+        !!row && row.status === 'fail' && /exports no gate/.test(row.message), JSON.stringify(runs));
+    }
+    {
+      const top = join(scratch, 'e1b-top');
+      const repo = await freshRepo(scratch, 'e1b', { 'maddu-state-untracked.mjs': strayNull(top) });
+      const runs = inFresh(repo, "{ emitEvents: false, onlyId: 'maddu-state-untracked' }");
+      ok('E1b --gate <builtin>: an operator <builtin>.mjs that exports no gate still fails the run',
+        Array.isArray(runs) && runs.some((r) => r.status === 'fail'), JSON.stringify(runs));
+    }
+    {
+      // R1 #1: an operator file named after a builtin is checked against its
+      // pin BEFORE it is imported; unpinned or mismatched, it never runs.
+      const top = join(scratch, 'e2-top');
+      const repo = await freshRepo(scratch, 'e2', { 'maddu-state-untracked.mjs': topGate('maddu-state-untracked', top, 'shadow') });
+      const runs = inFresh(repo, '{ emitEvents: false }');
+      const row = Array.isArray(runs) ? runs.find((r) => r.gateId === 'maddu-state-untracked') : null;
+      ok('E2 an unpinned <builtin>.mjs fails as a duplicate', !!row && row.status === 'fail' && /gates\.overrides/.test(row.message), JSON.stringify(row));
+      ok('E2 its top-level code never ran', !(await exists(top)));
+      await writeFile(join(repo, 'maddu.json'), JSON.stringify({ gates: { overrides: { 'maddu-state-untracked': 'sha256:' + '0'.repeat(64) } } }));
+      inFresh(repo, '{ emitEvents: false }');
+      ok('E2b a wrong pin: its top-level code never ran', !(await exists(top)));
+    }
+    {
+      // R1 #1: a file that restores the pinned bytes while it is imported
+      // must not be accepted against the restored file's digest.
+      const top = join(scratch, 'e3-top');
+      const repo = await freshRepo(scratch, 'e3');
+      const file = join(repo, '.maddu', 'gates', 'maddu-state-untracked.mjs');
+      const pinned = gateSrc('maddu-state-untracked', "{ ok: true, message: 'pinned' }", 'pinned');
+      await writeFile(file, pinned);
+      const pin = await sha(file);
+      await writeFile(join(repo, 'maddu.json'), JSON.stringify({ gates: { overrides: { 'maddu-state-untracked': pin } } }));
+      const restore = `writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(pinned)});`;
+      await writeFile(file, topGate('maddu-state-untracked', top, 'swapped', restore));
+      const runs = inFresh(repo, '{ emitEvents: false }');
+      const row = Array.isArray(runs) ? runs.find((r) => r.gateId === 'maddu-state-untracked') : null;
+      ok('E3 a self-restoring override is refused, not run against the restored digest',
+        !!row && row.status === 'fail' && row.message !== 'swapped', JSON.stringify(row));
+      ok('E3 its top-level code never ran', !(await exists(top)));
+    }
+    {
+      // R1 #1: one process, the pinned file and its pin both change — the
+      // new bytes run, never the cached module of the old ones.
+      const repo = await freshRepo(scratch, 'e4');
+      const file = join(repo, '.maddu', 'gates', 'maddu-state-untracked.mjs');
+      const pinTo = async (src) => {
+        await writeFile(file, src);
+        await writeFile(join(repo, 'maddu.json'), JSON.stringify({ gates: { overrides: { 'maddu-state-untracked': await sha(file) } } }));
+      };
+      const script = [
+        `const G = await import(${JSON.stringify(pathToFileURL(join(rt, 'lib', 'gates.mjs')).href)});`,
+        "const { writeFileSync } = await import('node:fs');",
+        `const file = ${JSON.stringify(file)}; const mj = ${JSON.stringify(join(repo, 'maddu.json'))};`,
+        "const { createHash } = await import('node:crypto');",
+        `const v2 = ${JSON.stringify(gateSrc('maddu-state-untracked', "{ ok: true, message: 'v2' }", 'v2'))};`,
+        `const first = (await G.runGates(${JSON.stringify(repo)}, { emitEvents: false, onlyId: 'maddu-state-untracked' })).runs[0];`,
+        'writeFileSync(file, v2);',
+        "writeFileSync(mj, JSON.stringify({ gates: { overrides: { 'maddu-state-untracked': 'sha256:' + createHash('sha256').update(v2).digest('hex') } } }));",
+        `const second = (await G.runGates(${JSON.stringify(repo)}, { emitEvents: false, onlyId: 'maddu-state-untracked' })).runs[0];`,
+        'console.log(JSON.stringify([first.message, second.message]));',
+      ].join('\n');
+      await pinTo(gateSrc('maddu-state-untracked', "{ ok: true, message: 'v1' }", 'v1'));
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: hermeticEnv(), timeout: 60000 });
+      let msgs = null; try { msgs = JSON.parse(r.stdout.trim().split('\n').pop()); } catch {}
+      ok('E4 same process: a re-pinned override runs its new bytes, not the cached module',
+        Array.isArray(msgs) && msgs[0] === 'v1' && msgs[1] === 'v2', JSON.stringify(msgs) + strip(r.stderr).slice(0, 200));
+    }
+    {
+      // R1 #3: a --gate run of audit-ledger-coherent must not import every
+      // operator file to learn the registered ids.
+      const top = join(scratch, 'e5-top');
+      const repo = await freshRepo(scratch, 'e5', { 'zz-unrelated.mjs': strayNull(top) });
+      await mkdir(join(repo, 'docs', 'audit'), { recursive: true });
+      await writeFile(join(repo, 'docs', 'audit', 'LEDGER.json'), JSON.stringify({ findings: [] }));
+      const runs = inFresh(repo, "{ emitEvents: false, onlyId: 'audit-ledger-coherent' }");
+      ok('E5 --gate audit-ledger-coherent ran', Array.isArray(runs) && runs.some((r) => r.gateId === 'audit-ledger-coherent'), JSON.stringify(runs));
+      ok('E5 it never imported an unrelated operator file', !(await exists(top)));
+    }
+    {
+      // R1 #4: `maddu audit` from an attached worktree hands its gates the
+      // primary's state root, as it did while the runner read the cwd.
+      const primary = await mkdtemp(join(scratch, 'e6-primary-'));
+      const work = await mkdtemp(join(scratch, 'e6-work-'));
+      for (const d of [primary, work]) spawnSync('git', ['init', '-q', d]);
+      await mkdir(join(primary, '.maddu', 'events'), { recursive: true });
+      await writeFile(join(primary, 'maddu.json'), '{}');
+      await writeFile(join(work, '.maddu-state-root'), primary + '\n');
+      await mkdir(join(work, '.maddu', 'gates'), { recursive: true });
+      const out = join(scratch, 'e6-roots.json');
+      const probe = join(work, '.maddu', 'gates', 'docs-indexed.mjs');
+      await writeFile(probe, [
+        "import { writeFileSync } from 'node:fs';",
+        `export default { id: 'docs-indexed', severity: 'warn', description: 'fixture', run: async (ctx) => { writeFileSync(${JSON.stringify(out)}, JSON.stringify(ctx.roots)); return { ok: true, message: 'fixture' }; } };`,
+        '',
+      ].join('\n'));
+      await writeFile(join(work, 'maddu.json'), JSON.stringify({ gates: { overrides: { 'docs-indexed': await sha(probe) } } }));
+      spawnSync(process.execPath, [CLI, 'audit', 'docs'], { cwd: work, encoding: 'utf8', env: hermeticEnv(), timeout: 120000 });
+      let roots = null; try { roots = JSON.parse(await readFile(out, 'utf8')); } catch {}
+      const norm = (p) => String(p || '').toLowerCase().replace(/[\\/]+$/, '');
+      ok('E6 audit from an attached worktree: the state root is the primary',
+        !!roots && norm(roots.stateRoot) === norm(primary) && norm(roots.workRoot) === norm(work), JSON.stringify(roots));
     }
   } finally {
     await rm(scratch, { recursive: true, force: true }).catch(() => {});

@@ -49,6 +49,15 @@
 //       { "gates": { "overrides": { "<id>": "sha256:<hex of the file>" } } }
 //     The pinned operator gate, named `<id>.mjs`, then replaces the builtin.
 //     A phase run (`runGates({ phase })`) still imports every file.
+//   - What runs is what was checked (Codex R1, 2027-01-01). Every builtin file
+//     is named `<id>.mjs`, so an operator file with a builtin's name is hashed
+//     and compared with its pin BEFORE it is imported: unpinned or mismatched,
+//     its top-level code never runs. Operator files are imported through a
+//     URL keyed by their digest, so a changed file is a new module (never a
+//     cached one) and the bytes are re-hashed after import; a file that
+//     changed while it loaded is refused. A file swapped by another process
+//     between the hash and the read is outside this guard.
+//   - A run keeps the load error of every file it imported, `onlyId` or not.
 //   - The runner never reads the cwd. Callers pass `roots`; without them the
 //     pair is `repoRoot` for both legs.
 
@@ -68,9 +77,9 @@ const GATE_FILE_ID = /^[a-z0-9][a-z0-9._-]*$/i;
 
 // The loaded gate is a COPY: a later file importing this module can't change
 // the `run` the runner already holds.
-async function loadGate(absPath) {
+async function loadGate(absPath, href = null) {
   let mod;
-  try { mod = await import(pathToFileURL(absPath).href); }
+  try { mod = await import(href || pathToFileURL(absPath).href); }
   catch (err) { return { __loadError: true, id: absPath, error: err }; }
   const g = mod.default || mod.gate || null;
   if (!g || typeof g.id !== 'string' || !g.id || typeof g.run !== 'function') {
@@ -111,6 +120,18 @@ export async function loadBuiltinGateIds(dir = BUILTIN_DIR) {
   return ids;
 }
 
+// The ids a ledger or report may name, learned WITHOUT importing an operator
+// file (Codex R1 #3): builtin ids from the builtin folder, operator gates by
+// their file name. An operator gate named otherwise is not counted.
+export async function registeredGateIds(repoRoot) {
+  const ids = await loadBuiltinGateIds();
+  for (const f of await listMjs(join(repoRoot, '.maddu', 'gates'))) {
+    const name = basename(f, '.mjs');
+    if (GATE_FILE_ID.test(name)) ids.add(name);
+  }
+  return [...ids].sort();
+}
+
 // `onlyId` narrows what is IMPORTED, not just what is returned (see the header).
 export async function discoverGates(repoRoot, { onlyId = null } = {}) {
   let builtinFiles = await listMjs(BUILTIN_DIR);
@@ -123,7 +144,31 @@ export async function discoverGates(repoRoot, { onlyId = null } = {}) {
   }
   const loaded = [];
   for (const f of builtinFiles) loaded.push({ ...(await loadGate(f)), __file: f, __source: 'builtin' });
-  for (const f of operatorFiles) loaded.push({ ...(await loadGate(f)), __file: f, __source: 'operator' });
+  // Builtin ids are their file names (every builtin is <id>.mjs), so an
+  // operator file that would replace one is known before anything is imported.
+  const builtinNames = new Set((await listMjs(BUILTIN_DIR)).map((p) => basename(p, '.mjs')));
+  let overrides = null;
+  for (const f of operatorFiles) {
+    const name = basename(f, '.mjs');
+    const digest = await fileDigest(f);
+    if (builtinNames.has(name)) {
+      if (overrides === null) overrides = await readGateOverrides(repoRoot);
+      const pin = typeof overrides[name] === 'string' ? overrides[name].trim().toLowerCase() : null;
+      if (!digest || pin !== digest) {
+        // Never imported: it carries the builtin's id so the duplicate rule
+        // (and --gate <id>) reports it, with the digest to pin.
+        loaded.push({ id: name, __notImported: true, __digest: digest, __file: f, __source: 'operator' });
+        continue;
+      }
+    }
+    if (!digest) { loaded.push({ __loadError: true, id: f, error: new Error('unreadable gate file'), __file: f, __source: 'operator' }); continue; }
+    const g = await loadGate(f, `${pathToFileURL(f).href}?sha256=${digest.slice(7)}`);
+    if (!g.__loadError && (await fileDigest(f)) !== digest) {
+      loaded.push({ __loadError: true, id: f, error: new Error('gate file changed while it was loading'), __file: f, __source: 'operator' });
+      continue;
+    }
+    loaded.push({ ...g, __digest: digest, __file: f, __source: 'operator' });
+  }
 
   const out = [];
   const byId = new Map();
@@ -132,9 +177,8 @@ export async function discoverGates(repoRoot, { onlyId = null } = {}) {
     if (!byId.has(g.id)) byId.set(g.id, []);
     byId.get(g.id).push(g);
   }
-  let overrides = null;
   for (const [id, copies] of byId) {
-    if (copies.length === 1) { out.push(copies[0]); continue; }
+    if (copies.length === 1 && !copies[0].__notImported) { out.push(copies[0]); continue; }
     if (overrides === null) overrides = await readGateOverrides(repoRoot);
     out.push(await resolveDuplicate(id, copies, overrides));
   }
@@ -161,14 +205,14 @@ async function fileDigest(absPath) {
 // entry under that id, so `--gate <id>` and every phase run see it too.
 async function resolveDuplicate(id, copies, overrides) {
   const described = [];
-  for (const c of copies) described.push({ file: c.__file, source: c.__source, digest: await fileDigest(c.__file) });
+  for (const c of copies) described.push({ file: c.__file, source: c.__source, digest: c.__digest || await fileDigest(c.__file) });
   const builtins = copies.filter((c) => c.__source === 'builtin');
   const operators = copies.filter((c) => c.__source === 'operator');
   const pin = typeof overrides[id] === 'string' ? overrides[id].trim().toLowerCase() : null;
   // The override must be named `<id>.mjs`: that is the only operator file a
   // `--gate <id>` run imports, so a full run and a one-gate run agree on it.
   const named = operators.length === 1 && basename(operators[0].__file) === `${id}.mjs`;
-  if (builtins.length === 1 && operators.length === 1 && pin && named) {
+  if (builtins.length === 1 && operators.length === 1 && pin && named && !operators[0].__notImported) {
     const opDigest = described.find((d) => d.file === operators[0].__file).digest;
     if (opDigest && pin === opDigest) {
       return { ...operators[0], __overrides: builtins[0].__file };
@@ -181,6 +225,9 @@ async function resolveDuplicate(id, copies, overrides) {
     if (!named) why = `an operator gate that replaces a builtin must be named ${id}.mjs and pinned in maddu.json gates.overrides["${id}"]`;
     else if (pin) why = `maddu.json gates.overrides["${id}"] is ${pin}, but the operator file is ${opDigest}`;
     else why = `an operator gate may replace a builtin only when maddu.json gates.overrides["${id}"] pins it: "${opDigest}"`;
+  } else if (builtins.length === 0 && operators.length === 1 && operators[0].__notImported) {
+    // Named after a builtin this run did not load (a narrowed --gate scan).
+    why = `it is named after builtin gate "${id}" and maddu.json gates.overrides["${id}"] does not pin it: "${described[0].digest}"`;
   } else {
     why = 'one id, one gate: rename or remove all but one';
   }
@@ -238,9 +285,11 @@ export async function runGates(repoRoot, opts = {}) {
     // gate OF this phase: keep it so it fails the phase, rather than letting a
     // syntax error turn a refusal into a pass. Checked before the other
     // filters, which it can't satisfy either (no severity; its id is a path).
+    // The same holds for a --gate run (Codex R1 #2): discovery imported only
+    // files that could be that gate, so a load error among them is reported.
     // A duplicate id carries the union of its copies' phases, so it is kept
     // by the phase filter below whenever any copy declared this phase.
-    if (phase && g.__loadError) return true;
+    if (g.__loadError) return true;
     if (onlyId && g.id !== onlyId) return false;
     if (severity && g.severity !== severity) return false;
     if (phase && !gatePhases(g).includes(phase)) return false;
