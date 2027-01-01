@@ -11,6 +11,51 @@ narrative summary.
 
 ---
 
+## [v1.162.0] · 2027-01-01 · a lesson can end in a check that runs
+
+Slice C2 of the corrections-become-checks plan. Until now the only place to put
+what a correction taught was prose; a check now holds it as data and fails when
+the mistake comes back, with the fix in its failure message.
+
+- **`.maddu/config/checks.json`** holds checks as data, in four kinds:
+  `pattern-absent`, `pattern-present`, `json-path` and `cmd`. Every check
+  carries a `fix` line; `sources` names the corrections it comes from.
+  Validation is strict: an unknown key, a stateful regex flag, a duplicate id or
+  an unsupported glob fails the gate and nothing in the file runs.
+- **Gate `declared-checks`** (builtin, severity `safety`) runs them in
+  `doctor`, `ci` and the done-gate. Its message names the file and line and
+  carries the check's `fix`. No `checks.json`, no change.
+- **`maddu check`**: `list` and `run` (read-only) and `baseline`.
+- **A `cmd` check spawns only on an explicit grant.** `runGates` takes
+  `opts.spawn` and hands it to each gate as a frozen second argument, never
+  through the shared context, so a reused context, `ctxExtra` or another gate
+  can't grant it. `ci`, `doctor`, the done-gate, `trust` and `check run`
+  pass their names; a check runs only where its `runIn` says. Everywhere else
+  it reports skipped. The bridge never runs one.
+- **Patterns can't hang the gate.** Each pattern runs in a worker thread that is
+  terminated at `timeoutMs`; a timeout fails the check.
+- **No pass over unread files.** Globs that match nothing, files skipped as
+  binary, oversized or unreadable, and unreadable folders all make the check
+  warn.
+- **Ratchet** (`pattern-absent`): `check baseline` records how many matching
+  lines each file has per line text; only matches beyond that count fail, all
+  identical lines are listed when one is over, and unused allowance is shown as
+  stale. The baseline (`.maddu/state/checks/baseline.json`) is tracked in new
+  installs and in this repo, so each loosening is a diff; an existing install
+  gets the `.gitignore` lines from `check baseline` and docs/14.
+- **Corrections**: a correction named in a check's `sources` shows
+  `declared by` in `correct status` and `· N declared` in `orient`. It stays
+  open; counting it as enforced waits for the planted-example proof (C3).
+- Budgets raised and attributed: verbs 74 → 75, gates 76 → 77.
+- Test: `scripts/test/declared-checks.mjs` (101 rows). Red first on v1.161.0
+  (11 pass, all invariants already true or fixtures); green 101/0. A Codex
+  diff review found ten defects (a NUL in a command and deep JSON crashing the
+  gate, a folder swapped for an outside link being read, racing baseline
+  writes, hidden stale allowances, flags before a subcommand misclassified,
+  ignore advice that could not work); all fixed with rows.
+
+---
+
 ## [v1.161.0] · 2027-01-01 · a correction is recorded until it's dealt with
 
 Slice C1 of the corrections-become-checks plan. `OPERATOR_FEEDBACK`, registered
@@ -44,7 +89,7 @@ in v1.157.0 with no producer, gets its first one.
 - The `OPERATOR_FEEDBACK` disposition is now `active`. The verb budget is
   raised 73 → 74 for `correct` (attributed in `docs/audit/governance-budget.json`).
   No event-contract change.
-- Test: `scripts/test/correct-intake.mjs` (64 rows: round trip, dedupe,
+- Test: `scripts/test/correct-intake.mjs` (69 rows: round trip, dedupe,
   dispositions, verify, host kinds, worktree, orient, privacy across receipts,
   witness, spine and OTEL export, concurrency, rejections).
 

@@ -134,6 +134,26 @@ export async function readText(stateRoot, digest) {
 // items[i] = { id, ts, actor, digest, target, tags, state, dispositions[] }
 // dispositions[j] = { id, ts, actor, verdict, digest, replaced, sameActor }
 // The latest disposition wins; earlier ones stay, marked replaced.
+// Which declared checks name each correction in their `sources` (v1.162.0,
+// slice C2). Pure: `checks` is the VALIDATED list from declared-checks'
+// loadChecks (callers pass nothing for an invalid file). A declaration does
+// not close or count a correction: a check counts as the correction's
+// disposition only once it has failed on a planted example (slice C3), so the
+// item stays open and is shown as "declared by" until then.
+// → { [correctionId]: [checkId, …] } for ids that are corrections.
+export function declaredBy(items, checks) {
+  const ids = new Set(items.map((i) => i.id));
+  const out = {};
+  for (const c of Array.isArray(checks) ? checks : []) {
+    for (const src of c.sources || []) {
+      if (!ids.has(src)) continue;
+      out[src] ||= [];
+      if (!out[src].includes(c.id)) out[src].push(c.id);
+    }
+  }
+  return out;
+}
+
 export function deriveCorrections(events) {
   const items = [];
   const byId = new Map();

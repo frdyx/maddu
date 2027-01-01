@@ -17,6 +17,7 @@
     "ci": "46-ci.md",
     "coordinator": "33-loops-and-coordinator.md",
     "correct": "03-cli-reference.md",
+    "check": "03-cli-reference.md",
     "cost": "31-operations-log.md",
     "debt": "41-debt.md",
     "doctor": "06-hard-rules.md",

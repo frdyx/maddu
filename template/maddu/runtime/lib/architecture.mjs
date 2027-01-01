@@ -118,12 +118,17 @@ export function contractOptions(contract) {
 }
 
 // ── scan ───────────────────────────────────────────────────────────────────
-async function* walk(dir, rel = '') {
+// `errors` (v1.162.0) is an optional collector for folders the walk could not
+// read. The architecture scans keep ignoring them (they pass none); the
+// declared-checks scanner passes one, because a check must not report a pass
+// over a folder it never looked in.
+async function* walk(dir, rel = '', errors = null) {
   let entries;
-  try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch (err) { if (errors) errors.push({ path: rel || '.', code: err.code || 'EREAD' }); return; }
   for (const e of entries) {
     const childRel = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory()) { if (SKIP_DIRS.has(e.name)) continue; yield* walk(join(dir, e.name), childRel); }
+    if (e.isDirectory()) { if (SKIP_DIRS.has(e.name)) continue; yield* walk(join(dir, e.name), childRel, errors); }
     else if (e.isFile()) yield childRel;
   }
 }
@@ -245,6 +250,22 @@ export function visibilitySet(paths, { prefixes = [], ignoreCase = false, unicod
   const keys = new Set(paths.map(key));
   const under = prefixes.map(key);
   return { size: keys.size, has: (rel) => { const k = key(rel); return keys.has(k) || under.some((pre) => k.startsWith(pre)); } };
+}
+
+// Every file git can see in this tree (tracked + untracked-not-ignored; the raw
+// walk when git cannot answer), any extension, SKIP_DIRS honoured, symlinks not
+// followed. Forward-slash repo-relative paths, sorted. `errors` lists folders
+// the walk could not read. Used by declared-checks (v1.162.0), whose pattern
+// checks are not limited to source files.
+export async function listVisibleFiles(repoRoot) {
+  const visible = await gitVisibleFiles(repoRoot);
+  const files = [];
+  const errors = [];
+  for await (const rel of walk(repoRoot, '', errors)) {
+    if (visible && !visible.has(rel)) continue;
+    files.push(rel);
+  }
+  return { files: files.sort(), errors };
 }
 
 export async function scanFiles(repoRoot, ignore = []) {

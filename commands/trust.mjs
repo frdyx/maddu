@@ -281,7 +281,7 @@ async function cmdReport(repoRoot, flags, lib, spineLib) {
   // Doctor snapshot. Layout-aware.
   try {
     const gates = await loadLib('gates.mjs');
-    const result = await gates.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot) });
+    const result = await gates.runGates(repoRoot, { emitEvents: false, roots: await gateRootsFor(repoRoot), spawn: 'trust' });
     const failed = (result.runs || []).filter((r) => r.status === 'fail').map((r) => r.gateId);
     extras.doctor = {
       total: result.summary?.total ?? (result.runs?.length || 0),

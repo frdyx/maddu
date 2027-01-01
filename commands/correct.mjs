@@ -20,7 +20,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { parseFlags } from './_args.mjs';
 import { loadSpineLib, resolveWorkAndStateRoots, envActingSid } from './_spine.mjs';
-import { loadLib } from './_libroot.mjs';
+import { loadLib, loadLibOptional } from './_libroot.mjs';
 
 const C = { bold: '\x1b[1m', dim: '\x1b[2m', reset: '\x1b[0m', ok: '\x1b[32m', warn: '\x1b[33m', accent: '\x1b[36m' };
 const LOCK_WAIT_MS = 3000;
@@ -117,9 +117,18 @@ async function status(argv) {
   const { flags, positional } = parseFlags(argv);
   if (positional.length) fail(`unexpected argument for status (got ${positional.length})`, 2);
   const { paths, spine } = await loadSpineLib();
-  const { stateRoot } = await roots(paths);
+  const { stateRoot, workRoot } = await roots(paths);
   const events = await spine.readAll(stateRoot);
   const { items, counts } = lib.deriveCorrections(events);
+
+  // v1.162.0: which declared checks name each correction (shown, never counted).
+  let declared = {}, checksInvalid = false;
+  const dc = await loadLibOptional('declared-checks.mjs');
+  if (dc && typeof lib.declaredBy === 'function') {
+    const loaded = await dc.loadChecks(workRoot);
+    if (loaded.error) checksInvalid = true;
+    else declared = lib.declaredBy(items, loaded.checks);
+  }
 
   if (flags.verify) {
     const rep = await lib.verifyStore(stateRoot, items);
@@ -143,6 +152,7 @@ async function status(argv) {
     const row = {
       id: it.id, ts: it.ts, actor: it.actor, state: it.state, target: it.target, tags: it.tags,
       textStored: text !== null, firstLine: text === null ? null : firstLine(text),
+      declaredBy: declared[it.id] || [],
       dispositions: [],
     };
     for (const d of it.dispositions) {
@@ -153,10 +163,11 @@ async function status(argv) {
   }
 
   if (flags.json) {
-    process.stdout.write(JSON.stringify({ counts, items: rows }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ counts, items: rows, ...(checksInvalid ? { checksInvalid: true } : {}) }, null, 2) + '\n');
     return;
   }
   console.log(`${C.bold}Corrections:${C.reset} ${counts.open} open · ${counts.eliminated} eliminated · ${counts.prose} prose · ${counts.rejected} rejected`);
+  if (checksInvalid) console.log(`  ${C.warn}checks.json is invalid — declared checks not shown${C.reset} (maddu check list says why)`);
   if (!rows.length) {
     console.log(`  ${C.dim}${flags.all ? '(none recorded)' : '(no open corrections)'}${C.reset}`);
     return;
@@ -165,6 +176,7 @@ async function status(argv) {
     const mark = r.state === 'open' ? `${C.warn}○ open${C.reset}` : `${C.ok}● ${r.state}${C.reset}`;
     const what = r.textStored ? `"${r.firstLine}"` : `${C.dim}(text not stored here)${C.reset}`;
     console.log(`  ${mark}  ${r.id}  ${C.dim}${age(r.ts)}${C.reset}  ${what}${r.target ? `  ${C.dim}→ ${r.target}${C.reset}` : ''}`);
+    if (r.declaredBy.length) console.log(`      ${C.dim}declared by: ${r.declaredBy.join(', ')} (not enforced until the check is proven)${C.reset}`);
     if (flags.all) {
       for (const d of r.dispositions) {
         const who = d.sameActor ? 'same session as the correction' : 'another session';

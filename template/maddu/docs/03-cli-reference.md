@@ -382,6 +382,38 @@ $ maddu correct resolve <id> (--eliminated <commit> [--note "<text>"] | --prose 
 - A correction whose whole text is the single word `status` or `resolve` is read as that subcommand; reword it.
 - The free-text form records no subcommand in the invocation receipts or the witness records; only `status` and `resolve` are recorded.
 - `maddu orient` shows `Corrections: N open · N eliminated · N prose · N rejected` once any correction exists.
+- *(v1.162.0)* A correction named in a valid declared check's `sources` shows `declared by: <check id>` in `status` (`declaredBy` in `--json`) and `· N declared` in `orient`. It stays open: a check closes a correction only once it has been proven to fail on a planted example (a later release).
+
+## `maddu check` *(v1.162.0)*
+
+Run the checks declared as data in `.maddu/config/checks.json`. The builtin `declared-checks` gate runs the same code in `doctor`, `ci` and the done-gate.
+
+```bash
+$ maddu check [list] [--json]
+$ maddu check run [--id <id>] [--json]
+$ maddu check baseline [--id <id>]
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "checks": [
+    { "id": "no-raw-timers", "kind": "pattern-absent", "paths": ["src/renderer/**"], "pattern": "\\bset(Timeout|Interval)\\(",
+      "fix": "Use scheduleFrame() from src/lib/schedule.ts.", "severity": "warn", "ratchet": true, "sources": ["evt_…"] },
+    { "id": "spdx", "kind": "pattern-present", "paths": ["src/**/*.ts"], "pattern": "^// SPDX-License-Identifier:", "flags": "m", "fix": "Add the SPDX header." },
+    { "id": "strict", "kind": "json-path", "file": "tsconfig.json", "path": "compilerOptions.strict", "equals": true, "fix": "Keep strict mode on." },
+    { "id": "model-check", "kind": "cmd", "run": "npm run tla:notifications", "runIn": ["ci"], "timeoutMs": 300000, "fix": "Read specs/out/trace.txt." }
+  ]
+}
+```
+
+- **Kinds.** `pattern-absent`: no line in the matched files matches. `pattern-present`: every matched file contains a match. `json-path`: the value at `path` (dotted keys, `[n]` indexes) deep-equals `equals`. `cmd`: `run` exits 0.
+- **Every check needs `fix`**, the line shown when it fails. `severity` is `fail` (default) or `warn`. `sources` names the corrections (event ids) the check comes from.
+- **Validation is strict.** Unknown keys, a `g` or `y` flag, a duplicate id, or a glob outside the supported syntax make the gate fail, and then nothing in the file runs. Globs are repo-relative with forward slashes; the only wildcards are `*` and `**`.
+- **Files.** Pattern checks scan the files git can see (tracked plus untracked-but-not-ignored). Files over 1 MiB, binary files and unreadable files are skipped and reported: a check never passes over files it did not read, and a check whose globs match nothing warns that it tests nothing. Text is compared with CRLF turned into LF. Each pattern runs in a worker thread and fails when it takes longer than `timeoutMs` (default 5000).
+- **`cmd` runs only where `runIn` says** (`ci`, `doctor`, `done`, `trust`, `check`; default `ci`). Everywhere else it is reported as skipped (a warning), never as passed. The bridge never runs one. It runs with a shell in the repository root, like any repo script your CI runs, so review `checks.json` changes like code.
+- **Ratchet** (`pattern-absent` only). `maddu check baseline` records how many matching lines each file has per line text in `.maddu/state/checks/baseline.json`; only matches beyond that count fail. When several identical lines exceed the allowance, all of them are listed, because which one is new can't be known. Deleting a grandfathered line leaves a *stale allowance* (shown in `check run` and the gate evidence) until the next `check baseline` tightens it. `baseline` loosens the check: commit the baseline so every loosening is a reviewable diff. If git ignores the file, the command prints the lines to add to `.gitignore`.
+- `list` and `run` append nothing. `run` exits 1 when a `fail`-severity check fails.
 
 ## `maddu runtime`
 

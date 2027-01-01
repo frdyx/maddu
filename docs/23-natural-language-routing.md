@@ -62,6 +62,7 @@ Shipped in `MADDU.md` (full), with compact copies in `CLAUDE.md` and
 | "cancel", "stop the slice" | `/maddu-cancel` |
 | "remember this", "note that …" | `/maddu-note` |
 | "don't do X again", "I'm correcting you", "record this correction", "which corrections are still open" | `/maddu-correct` |
+| "turn this into a check", "make sure this never comes back", "run the declared checks", "which checks do we have" | `/maddu-check` |
 | "what skill should I use for …" | `/maddu-skill` |
 | "test Máddu itself", "run the framework test suite", "self-test" | `/maddu-self-test` |
 
