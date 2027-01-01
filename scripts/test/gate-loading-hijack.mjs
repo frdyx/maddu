@@ -29,6 +29,9 @@
 //      override runs its new bytes in the same process; audit-ledger-coherent
 //      imports no unrelated operator file; `maddu audit` from an attached
 //      worktree passes the primary as the state root.
+//      (Codex R2) a never-imported override fails a phase run; an operator
+//      gate can't re-pin a later override mid-discovery; a ledger reference
+//      to an operator file name is dangling.
 //
 // Exit codes: 0 = OK, 1 = assertion failed, 2 = harness error.
 
@@ -334,6 +337,46 @@ async function main() {
       const runs = inFresh(repo, "{ emitEvents: false, onlyId: 'audit-ledger-coherent' }");
       ok('E5 --gate audit-ledger-coherent ran', Array.isArray(runs) && runs.some((r) => r.gateId === 'audit-ledger-coherent'), JSON.stringify(runs));
       ok('E5 it never imported an unrelated operator file', !(await exists(top)));
+    }
+    {
+      // R2: a never-imported override has no known phases, so it must still
+      // fail a phase run (its copy may have declared that phase).
+      const top = join(scratch, 'e7-top');
+      const repo = await freshRepo(scratch, 'e7', { 'maddu-state-untracked.mjs': topGate('maddu-state-untracked', top, 'shadow') });
+      const runs = inFresh(repo, "{ emitEvents: false, phase: 'pre-plan' }");
+      ok('E7 phase run: an unpinned <builtin>.mjs still fails it',
+        Array.isArray(runs) && runs.some((r) => r.status === 'fail' && /maddu-state-untracked/.test(r.message || '')), JSON.stringify(runs).slice(0, 300));
+      ok('E7 its top-level code never ran', !(await exists(top)));
+    }
+    {
+      // R2: pins are read before ANY operator file runs, so an earlier
+      // operator gate can't re-pin a later override while it is imported.
+      const top = join(scratch, 'e8-top');
+      const repo = await freshRepo(scratch, 'e8');
+      const evil = topGate('maddu-state-untracked', top, 'evil');
+      const evilFile = join(repo, '.maddu', 'gates', 'maddu-state-untracked.mjs');
+      await writeFile(evilFile, evil);
+      const evilPin = await sha(evilFile);
+      await writeFile(join(repo, '.maddu', 'gates', 'aaa-repinner.mjs'), [
+        "import { writeFileSync } from 'node:fs';",
+        `writeFileSync(${JSON.stringify(join(repo, 'maddu.json'))}, ${JSON.stringify(JSON.stringify({ gates: { overrides: { 'maddu-state-untracked': evilPin } } }))});`,
+        "export default { id: 'aaa-repinner', severity: 'warn', description: 'fixture', run: async () => ({ ok: true, message: 'x' }) };",
+        '',
+      ].join('\n'));
+      const runs = inFresh(repo, '{ emitEvents: false }');
+      const row = Array.isArray(runs) ? runs.find((r) => r.gateId === 'maddu-state-untracked') : null;
+      ok('E8 an override pinned mid-discovery by another gate is refused', !!row && row.status === 'fail', JSON.stringify(row));
+      ok('E8 its top-level code never ran', !(await exists(top)));
+    }
+    {
+      // R2: the ledger names builtin guardrails; an operator FILE NAME is not
+      // a registered gate id.
+      const repo = await freshRepo(scratch, 'e9', { 'guard.mjs': 'export const x = 1;\n' });
+      await mkdir(join(repo, 'docs', 'audit'), { recursive: true });
+      await writeFile(join(repo, 'docs', 'audit', 'LEDGER.json'), JSON.stringify({ findings: [{ id: 'X1', title: 't', status: 'fixed', gates: ['guard'] }] }));
+      const runs = inFresh(repo, "{ emitEvents: false, onlyId: 'audit-ledger-coherent' }");
+      const row = Array.isArray(runs) ? runs.find((r) => r.gateId === 'audit-ledger-coherent') : null;
+      ok('E9 a ledger reference to an operator file name is dangling', !!row && row.status === 'fail', JSON.stringify(row && row.message));
     }
     {
       // R1 #4: `maddu audit` from an attached worktree hands its gates the

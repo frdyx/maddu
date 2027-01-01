@@ -43,8 +43,10 @@ RT16-3, RT16-4, RT17-4). system1 worked around each of these on its own side.
   the module cache, and a file that changed while it loaded is refused. A
   `--gate <id>` run reports the load error of every file it imported (it used
   to drop a non-gate `<id>.mjs` and report zero failures). The
-  `audit-ledger-coherent` gate learns the registered ids without importing any
-  operator file (new `registeredGateIds`).
+  `audit-ledger-coherent` gate checks the ledger against the builtin gate ids
+  without importing any operator file; an operator file name no longer counts
+  as a registered gate. Pins are read once, before any operator file runs, and
+  an override that was never imported fails every phase run.
 - **The runner never reads the cwd.** It used to pair `repoRoot` with whatever
   `resolveRoots(process.cwd())` returned when either leg matched, so a library
   caller standing in another folder with `MADDU_STATE_ROOT` set had that folder
@@ -58,8 +60,9 @@ Tests: `gate-loading-hijack` (new) 3/13 on 1.157.0, 28/0 now.
 `audit-traceability` 2.4 now pins its override, and a new row checks that an
 unpinned one fails. Three `acceptance-proven-gate` rows that relied on the cwd
 pass the pair explicitly. Codex review R1 (2027-01-01): 4 major, 1 minor, all
-fixed red-first; the 11 new rows fail on the first version of this change
-(19/9) and pass now.
+fixed red-first (rows E1-E6: 19/9 before, 28/0 after). Verify round R2: R1 #2,
+#4, #5 closed; two gaps in #1/#3 and two regressions of the R1 fix found and
+fixed red-first (rows E7-E9: 29/4 before, 33/0 after).
 
 ## [v1.159.0] · 2027-01-01 · kill means stopped
 

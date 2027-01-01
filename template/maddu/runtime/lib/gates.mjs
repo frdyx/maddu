@@ -56,7 +56,9 @@
 //     URL keyed by their digest, so a changed file is a new module (never a
 //     cached one) and the bytes are re-hashed after import; a file that
 //     changed while it loaded is refused. A file swapped by another process
-//     between the hash and the read is outside this guard.
+//     between the hash and the read is outside this guard. Pins are read once,
+//     before any operator file runs, and a never-imported override fails
+//     every phase run (its phases are unknown).
 //   - A run keeps the load error of every file it imported, `onlyId` or not.
 //   - The runner never reads the cwd. Callers pass `roots`; without them the
 //     pair is `repoRoot` for both legs.
@@ -120,18 +122,6 @@ export async function loadBuiltinGateIds(dir = BUILTIN_DIR) {
   return ids;
 }
 
-// The ids a ledger or report may name, learned WITHOUT importing an operator
-// file (Codex R1 #3): builtin ids from the builtin folder, operator gates by
-// their file name. An operator gate named otherwise is not counted.
-export async function registeredGateIds(repoRoot) {
-  const ids = await loadBuiltinGateIds();
-  for (const f of await listMjs(join(repoRoot, '.maddu', 'gates'))) {
-    const name = basename(f, '.mjs');
-    if (GATE_FILE_ID.test(name)) ids.add(name);
-  }
-  return [...ids].sort();
-}
-
 // `onlyId` narrows what is IMPORTED, not just what is returned (see the header).
 export async function discoverGates(repoRoot, { onlyId = null } = {}) {
   let builtinFiles = await listMjs(BUILTIN_DIR);
@@ -147,12 +137,13 @@ export async function discoverGates(repoRoot, { onlyId = null } = {}) {
   // Builtin ids are their file names (every builtin is <id>.mjs), so an
   // operator file that would replace one is known before anything is imported.
   const builtinNames = new Set((await listMjs(BUILTIN_DIR)).map((p) => basename(p, '.mjs')));
-  let overrides = null;
+  // Pins are read ONCE, before any operator file runs: an earlier operator
+  // gate must not be able to re-pin a later override while it is imported.
+  const overrides = operatorFiles.length ? await readGateOverrides(repoRoot) : {};
   for (const f of operatorFiles) {
     const name = basename(f, '.mjs');
     const digest = await fileDigest(f);
     if (builtinNames.has(name)) {
-      if (overrides === null) overrides = await readGateOverrides(repoRoot);
       const pin = typeof overrides[name] === 'string' ? overrides[name].trim().toLowerCase() : null;
       if (!digest || pin !== digest) {
         // Never imported: it carries the builtin's id so the duplicate rule
@@ -219,6 +210,9 @@ async function resolveDuplicate(id, copies, overrides) {
     }
   }
   const phases = [...new Set(copies.flatMap((c) => gatePhases(c)))];
+  // A copy that was never imported has phases nobody knows, so the failure
+  // must reach every phase run (Codex R2): it may have declared that phase.
+  const unknownPhase = copies.some((c) => c.__notImported);
   let why;
   if (builtins.length === 1 && operators.length === 1) {
     const opDigest = described.find((d) => d.source === 'operator').digest;
@@ -233,6 +227,7 @@ async function resolveDuplicate(id, copies, overrides) {
   }
   return {
     __dupError: true,
+    __unknownPhase: unknownPhase,
     id,
     severity: 'critical',
     phase: phases,
@@ -290,6 +285,7 @@ export async function runGates(repoRoot, opts = {}) {
     // A duplicate id carries the union of its copies' phases, so it is kept
     // by the phase filter below whenever any copy declared this phase.
     if (g.__loadError) return true;
+    if (phase && g.__unknownPhase) return true;
     if (onlyId && g.id !== onlyId) return false;
     if (severity && g.severity !== severity) return false;
     if (phase && !gatePhases(g).includes(phase)) return false;

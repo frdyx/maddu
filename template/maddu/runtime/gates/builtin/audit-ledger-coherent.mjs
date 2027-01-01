@@ -28,15 +28,14 @@ export default {
     }
     const lib = await loadGateLib(ctx.repoRoot, 'audit-ledger.mjs');
     const gatesLib = await loadGateLib(ctx.repoRoot, 'gates.mjs');
-    if (!lib?.validateLedger || !(gatesLib?.registeredGateIds || gatesLib?.discoverGates)) {
+    if (!lib?.validateLedger || !gatesLib?.loadBuiltinGateIds) {
       return { ok: true, message: 'audit-ledger libs not present (skipped)' };
     }
-    // The registered ids, learned without importing any operator file: a
-    // --gate run of this gate must not reopen full discovery (Codex R1 #3,
-    // v1.160.0). An older gates.mjs without the helper still discovers.
-    const gateIds = gatesLib.registeredGateIds
-      ? await gatesLib.registeredGateIds(ctx.repoRoot)
-      : (await gatesLib.discoverGates(ctx.repoRoot)).map((g) => g.id);
+    // The ledger names the framework's own guardrails, so the registered ids
+    // are the BUILTIN ids, learned without importing any operator file: a
+    // --gate run of this gate must not reopen full discovery, and an operator
+    // file name is not a gate id (Codex R1 #3 / R2, v1.160.0).
+    const gateIds = [...(await gatesLib.loadBuiltinGateIds())];
     const res = lib.validateLedger(ledger.findings, gateIds);
     if (res.ok) {
       return { ok: true, message: lib.summarizeLedger(res) };
