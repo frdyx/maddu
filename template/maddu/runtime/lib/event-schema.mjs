@@ -279,6 +279,12 @@
 // Not frozen — no schemaVersion yet, so additive fields stay a minor change. A new event type → additive → minor bump;
 // baseline refreshed with this change.
 //
+// Follow-up 2027-01-01 (v1.161.0, no contract change): `maddu correct` is now
+// the first Máddu producer — kinds 'correction' and 'disposition', text in
+// .maddu/feedback/ by digest, never in the event — and the disposition is
+// active. Host kinds stay the host's; Máddu's readers ignore kinds they do
+// not know.
+//
 // 1.24.0 — `worker kill` stops the process instead of only recording a kill.
 // Added WORKER_KILL_REQUESTED (written before any signal), WORKER_KILL_FAILED
 // and WORKER_DISMISSED (record only; what a kill used to be). WORKER_KILLED

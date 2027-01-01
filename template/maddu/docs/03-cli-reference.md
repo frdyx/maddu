@@ -365,6 +365,24 @@ $ maddu memory extract [--rebuild]
 
 `extract` (without `--rebuild`) catches up incremental extraction. `--rebuild` truncates and re-derives from the entire spine.
 
+## `maddu correct` *(v1.161.0)*
+
+Record the operator's correction ("don't do X again") and keep it **open** until it is dispositioned.
+
+```bash
+$ maddu correct "<text>" [--target <evt-id|path>] [--tag <t>]...
+$ maddu correct status [--json] [--all] [--verify]
+$ maddu correct resolve <id> (--eliminated <commit> [--note "<text>"] | --prose "<why>" | --rejected "<why>") [--replace]
+```
+
+- The text is stored in plain text at `.maddu/feedback/<sha256>.md` (untracked local state, next to the spine; a worktree writes into the primary checkout). The spine gets an `OPERATOR_FEEDBACK` event of kind `correction` carrying only the digest. Empty text and text over 8 KiB are refused. There is no secret scanning: keep secrets out.
+- `--target` takes an existing event id or a repo-relative path (which may not exist yet, but may not escape the work root). `--tag` repeats up to 8 times (`[a-z0-9][a-z0-9-]{0,31}`).
+- `status` is read-only. It lists open corrections and the counts `open · eliminated · prose · rejected`; `--all` adds closed ones with their reason, marks replaced dispositions, and says whether the resolving session is the one that recorded the correction. `--verify` re-hashes every stored text and lists missing, mismatched, orphan and stale temp files (exit 1 if any).
+- `resolve` appends a kind `disposition` event: `--eliminated <commit>` (resolved in the work root, stored as `commit <sha>`), `--prose "<why>"` or `--rejected "<why>"`, exactly one. A correction gets one disposition; `--replace` appends a new one and the latest wins. Resolves are serialized under `.maddu/state/corrections.lock`.
+- A correction whose whole text is the single word `status` or `resolve` is read as that subcommand; reword it.
+- The free-text form records no subcommand in the invocation receipts or the witness records; only `status` and `resolve` are recorded.
+- `maddu orient` shows `Corrections: N open · N eliminated · N prose · N rejected` once any correction exists.
+
 ## `maddu runtime`
 
 Pluggable subprocess runtimes.

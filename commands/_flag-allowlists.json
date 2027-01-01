@@ -95,6 +95,18 @@
       "runtime",
       "synthetic-cmd"
     ],
+    "correct": [
+      "all",
+      "eliminated",
+      "json",
+      "note",
+      "prose",
+      "rejected",
+      "replace",
+      "tag",
+      "target",
+      "verify"
+    ],
     "cost": [
       "by",
       "json",

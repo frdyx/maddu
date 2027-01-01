@@ -11,7 +11,7 @@ const repoRoot = join(__dirname, '..');
 // Operational surface (additive — agents and operators use these to participate
 // in the spine without needing the bridge running):
 //   session, lane
-const COMMANDS = ['init', 'upgrade', 'doctor', 'start', 'stop', 'status', 'slice-stop', 'session', 'lane', 'approval', 'events', 'memory', 'mailbox', 'task', 'skill', 'worker', 'search', 'runtime', 'mcp', 'schedule', 'checkpoint', 'auth', 'import', 'export', 'workspace', 'global', 'spine', 'goal', 'phase', 'brief', 'sources', 'slice', 'review', 'register', 'help', 'suggest', 'team', 'pipeline', 'advise', 'cost', 'usage', 'git', 'test', 'self-test', 'format', 'lint', 'install', 'governance', 'log', 'plan', 'loop', 'coordinator', 'trust', 'bridges', 'audit', 'insights', 'plugin', 'orient', 'handoff', 'learn', 'blueprint', 'debt', 'architecture', 'agents', 'focus', 'hooks', 'fleet', 'ci', 'autonomy', 'experience', 'evolve', 'model', 'wiki'];
+const COMMANDS = ['init', 'upgrade', 'doctor', 'start', 'stop', 'status', 'slice-stop', 'session', 'lane', 'approval', 'events', 'memory', 'mailbox', 'task', 'skill', 'worker', 'search', 'runtime', 'mcp', 'schedule', 'checkpoint', 'auth', 'import', 'export', 'workspace', 'global', 'spine', 'goal', 'phase', 'brief', 'sources', 'slice', 'review', 'register', 'help', 'suggest', 'team', 'pipeline', 'advise', 'cost', 'usage', 'git', 'test', 'self-test', 'format', 'lint', 'install', 'governance', 'log', 'plan', 'loop', 'coordinator', 'trust', 'bridges', 'audit', 'insights', 'plugin', 'orient', 'handoff', 'correct', 'learn', 'blueprint', 'debt', 'architecture', 'agents', 'focus', 'hooks', 'fleet', 'ci', 'autonomy', 'experience', 'evolve', 'model', 'wiki'];
 
 async function printVersion() {
   const v = JSON.parse(await readFile(join(repoRoot, 'version.json'), 'utf8'));
@@ -84,6 +84,7 @@ Commands:
   plugin         Subcommands: list | info | enable | disable. Capabilities that live outside the core. [--trust] [--json] (v1.4.0)
   orient         Session-start briefing: goal + success-progress (run verify cmds) + handoff + trail. [--json] [--no-verify] (v1.6.0)
   handoff        Subcommands: set "<markdown>" | show. Curated "▶ RESUME HERE" cross-session handoff. (v1.6.0)
+  correct        Record the operator's correction: "<text>" [--target] [--tag] | status [--json|--all|--verify] | resolve <id> --eliminated|--prose|--rejected. (v1.161.0)
   learn          Mine past sessions for failed→succeeded tool calls; distil corrections. run | digest | scan | list | show | sync [--from-claude-memory] | retrieve. (v1.9.0; scan v1.87.0; vendor import v1.90.0)
   blueprint      Export a portable variable-driven handoff of how a project was built. [--slug a,b] [--repo p,p] [--full] (v1.12.0)
   debt           Ledger of deliberate-shortcut markers (maddu-debt: …); flags ones with no upgrade trigger. [--json] [--no-write] (v1.17.0)
@@ -265,6 +266,29 @@ function matchesReadShape(shape, rest) {
   return true;
 }
 
+// v1.161.0 (corrections C1): a verb whose free-text first argument is not a
+// subcommand (`maddu correct "stop"`) declares its real subcommands in
+// _tiers.mjs `subcommands`; both telemetry sites (invocation receipts, the
+// mutation witness) then record a subcommand only when it is on that list.
+// Verbs without the list keep the token-shape rule. If _tiers.mjs cannot be
+// read the token is DROPPED (fail closed: it is telemetry, and the token may
+// be operator text).
+// Takes the ORIGINAL first argument: a declared list is matched exactly
+// (dispatch is case-sensitive, so `correct "Status"` is a correction and must
+// not be recorded as `status`); other verbs keep token shape + lowercase.
+let _tiersForSub;
+async function declaredSubcommand(raw, token) {
+  if (typeof token !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/i.test(token)) return null;
+  const sub = token.toLowerCase();
+  if (_tiersForSub === undefined) {
+    try { _tiersForSub = (await import(pathToFileURL(join(repoRoot, 'commands', '_tiers.mjs')).href)).default || null; } catch { _tiersForSub = null; }
+  }
+  if (!_tiersForSub) return null;
+  const entry = _tiersForSub[raw];
+  if (entry && Array.isArray(entry.subcommands)) return entry.subcommands.includes(token) ? token : null;
+  return sub;
+}
+
 // THE one invocation-shape classifier — shared by arming AND drain-failure
 // handling (Codex diff-review r1 F7: a divergent drain classifier treated
 // every mixed-tier verb as mutating and blocked `plan list` on a broken
@@ -284,7 +308,7 @@ async function armCommandWitness(ws, raw, rest) {
     if (!ws.lib) return;
     const mode = await resolveInvocationMode(raw, rest);
     if (mode === null) return; // unknown tier → guard stays inert (census owns parity)
-    const subRaw = Array.isArray(rest) && typeof rest[0] === 'string' && /^[a-z][a-z0-9-]{0,31}$/i.test(rest[0]) ? rest[0].toLowerCase() : null;
+    const subRaw = await declaredSubcommand(raw, Array.isArray(rest) ? rest[0] : null);
     const isRead = mode === 'read';
     // Grammar-gated session attribution (sid-surface-census: raw session-env
     // reads must be inline-gated; a malformed inherited id is dropped to null).
@@ -439,7 +463,7 @@ async function armInvocationReceipt(raw, rest) {
     // one (token shape) — this keeps free text (slice-stop messages, flag
     // values, whatever followed a typo'd command) out of the corpus.
     const subRaw = COMMANDS.includes(raw) && Array.isArray(rest) && typeof rest[0] === 'string' ? rest[0] : null;
-    const sub = subRaw && /^[a-z][a-z0-9-]{0,31}$/i.test(subRaw) ? subRaw.toLowerCase() : null;
+    const sub = await declaredSubcommand(raw, subRaw);
     const t0 = Date.now();
     // Attribution is decided HERE — async, before the command runs — because
     // the exit handler below is synchronous and cannot replay the spine to ask

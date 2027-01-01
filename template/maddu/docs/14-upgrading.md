@@ -7,6 +7,19 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.161.0
+
+- **New verb `maddu correct`.** It records the operator's correction as an
+  `OPERATOR_FEEDBACK` event of kind `correction` and keeps it open until
+  `correct resolve` closes it (kind `disposition`). The text is stored in plain
+  text in `.maddu/feedback/<sha256>.md`, untracked, next to the spine; only the
+  digest goes on the spine. Don't put secrets in a correction.
+- **A host that reads `OPERATOR_FEEDBACK`** now also sees Máddu's kinds
+  `correction` and `disposition`. Ignore kinds you don't know; Máddu ignores
+  yours.
+- `maddu orient` shows a `Corrections:` line once any correction exists.
+  [03-cli-reference.md](03-cli-reference.md)
+
 ### v1.160.0
 
 - **A shadowed builtin fails `doctor`.** If a file in `.maddu/gates/` exports
@@ -87,6 +100,8 @@ beyond Máddu's own files.
   A host that recorded feedback as `INBOX_MESSAGE` with its own `kind`
   can append this type instead. Earlier events stay as they are; a reader that
   wants both has to read both. [event-schema.md](event-schema.md)
+  Follow-up 2027-01-01: since v1.161.0 Máddu also writes this type itself
+  (`maddu correct`, kinds `correction` and `disposition`).
 - A gate file that fails to import now reports
   `could not load gate file <path>: <error>` instead of
   `gate threw: g.run is not a function`. Same `fail` status.
