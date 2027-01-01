@@ -8,7 +8,7 @@
 // `--sort time` restores the legacy newest-first ordering.
 
 import { parseFlags } from './_args.mjs';
-import { loadSpineLib, resolveRepoRoot } from './_spine.mjs';
+import { loadSpineLib, resolveRepoRoot, resolveWorkAndStateRoots } from './_spine.mjs';
 
 const ANSI = { dim: '\x1b[2m', bold: '\x1b[1m', reset: '\x1b[0m', warn: '\x1b[33m', pass: '\x1b[32m', info: '\x1b[36m', accent: '\x1b[35m' };
 
@@ -34,6 +34,9 @@ export default async function searchCmd(argv) {
   }
   const { paths, search } = await loadSpineLib();
   const repoRoot = await resolveRepoRoot(paths);
+  // v1.163.0: retirement reads checks.json from the WORK root (a worktree's
+  // branch carries its own checks); facts and the spine live in the state root.
+  const workRoot = (await resolveWorkAndStateRoots(paths))?.workRoot || repoRoot;
   const kinds = flags.kinds ? String(flags.kinds).split(',').map((x) => x.trim()).filter(Boolean) : null;
   const limit = parseInt(flags.limit, 10);
   // Fallback for a newer global CLI over an older installed runtime lib
@@ -45,7 +48,10 @@ export default async function searchCmd(argv) {
     console.error(`--sort must be one of: ${orders.join(', ')}`);
     process.exit(2);
   }
+  if (flags['include-retired'] !== undefined && flags['include-retired'] !== true) { console.error('maddu search: --include-retired takes no value'); process.exit(2); }
   const out = await search.search(repoRoot, query, {
+    includeRetired: flags['include-retired'] === true,
+    workRoot,
     kinds,
     limit: Number.isFinite(limit) ? limit : 50,
     order

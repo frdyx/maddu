@@ -24,7 +24,7 @@
 // tripwire that would justify .maddu/index/ when corpora outgrow scanning.
 
 import { readAll } from './spine.mjs';
-import { readMemory, trustStates, trustFor } from './hindsight.mjs';
+import { readMemory, trustStates, trustFor, retiredByCorrection } from './hindsight.mjs';
 import { listSkills, readSkill } from './skills.mjs';
 import { listLaneMailboxes, readMailbox } from './mailbox.mjs';
 import { tokenize, buildCorpusStats, scoreBM25, tagBoostFor, laneBoostFor } from './relevance.mjs';
@@ -80,7 +80,9 @@ function collapseBySource(rows) {
   return out;
 }
 
-export async function search(repoRoot, query, { kinds = null, limit = 50, order = 'relevance', lane = null } = {}) {
+// includeRetired (v1.163.0): memory facts a correction retired (eliminated or
+// proven as a check) are left out unless this is true; then they are labelled.
+export async function search(repoRoot, query, { kinds = null, limit = 50, order = 'relevance', lane = null, includeRetired = false, workRoot = repoRoot } = {}) {
   const q = (query || '').trim().toLowerCase();
   if (!q) return { query, results: [], count: 0 };
   // Clamp caller-controlled limit (r3 major 5): negative values reach
@@ -133,11 +135,13 @@ export async function search(repoRoot, query, { kinds = null, limit = 50, order 
 
   // 2) memory facts
   if (want.has('memory')) {
-    const facts = await readMemory(repoRoot);
+    const memEvents = await readAll(repoRoot);
+    const byCorrection = await retiredByCorrection(memEvents, repoRoot, workRoot);
+    const facts = (await readMemory(repoRoot)).filter((f) => includeRetired || !(f && byCorrection.has(f.id)));
     // Trust label on every memory result (r3 minor 7): "searchable ≠
     // injectable" only holds if a consuming agent can SEE that a result is
     // asserted, not approved. Hash-validated via trustFor, like every surface.
-    const trust = trustStates(await readAll(repoRoot));
+    const trust = trustStates(memEvents);
     const docs = [];
     for (const f of facts) {
       // Type-guarded (Codex r9 major 1): one malformed row (object text)
@@ -156,7 +160,8 @@ export async function search(repoRoot, query, { kinds = null, limit = 50, order 
           // Caps mirror searchMemory's shaping (r4 major 8): a huge tag
           // array on one asserted row must not ride a limit:1 result.
           tags: (Array.isArray(f.tags) ? f.tags.filter((t) => typeof t === 'string') : []).slice(0, 32).map((t) => t.slice(0, 64)),
-          ...trustFor(f, trust)
+          ...trustFor(f, trust),
+          ...(byCorrection.has(f.id) ? { retired: true, retiredBy: byCorrection.get(f.id) } : {})
         }
       });
     }

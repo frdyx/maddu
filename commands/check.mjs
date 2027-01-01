@@ -2,6 +2,8 @@
 // (v1.162.0, slice C2 of the corrections-become-checks RFC).
 //
 //   maddu check [list] [--json]            validate and list (read-only)
+//   maddu check run --id <id> --example   run one check on its planted example
+//                                          only (read-only; v1.163.0)
 //   maddu check run [--id <id>] [--json]   run them the way the gate does, with
 //                                          the spawn grant 'check' (a cmd check
 //                                          runs here only if its runIn says so);
@@ -25,6 +27,7 @@ const USAGE = [
   'Usage:',
   '  maddu check [list] [--json]',
   '  maddu check run [--id <id>] [--json]',
+  '  maddu check run --id <id> --example [--json]',
   '  maddu check baseline [--id <id>]',
 ].join('\n');
 
@@ -72,6 +75,15 @@ async function run(flags, positional) {
   const onlyId = flags.id === undefined ? null : flags.id;
   if (onlyId !== null && typeof onlyId !== 'string') fail('--id needs a check id', 2);
   const lib = await loadLib('declared-checks.mjs');
+  if (flags.example !== undefined) {
+    if (flags.example !== true) fail('--example takes no value', 2);
+    if (onlyId === null) fail('--example needs --id <check-id>', 2);
+    const ex = await lib.runCheckExample({ workRoot: await workRootOf(), checkId: onlyId });
+    if (flags.json === true) process.stdout.write(JSON.stringify(ex, null, 2) + '\n');
+    else if (ex.ok) console.log(`  ${MARK.pass} ${onlyId} fails on its example: ${ex.result.outcome} — ${C.dim}${ex.result.summary}${C.reset}`);
+    else console.error(`  ${MARK.fail} ${onlyId}: ${ex.reason}`);
+    process.exit(ex.ok ? 0 : 1);
+  }
   const res = await lib.runChecks({ workRoot: await workRootOf(), spawn: 'check', onlyId });
   if (flags.json === true) {
     process.stdout.write(JSON.stringify({ exists: res.exists, error: res.error, failed: res.failed, checks: res.gate.evidence?.checks || [] }, null, 2) + '\n');

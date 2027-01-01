@@ -368,13 +368,32 @@ function supersededByEvents(events) {
 // the event's sha256 matches the current text (tamper → falls back to
 // asserted). Facts retired by a MEMORY_FACT_SUPERSEDED event are excluded
 // even when the fact file missed the replacement (spine wins).
-export async function factsWithTrust(repoRoot) {
+//
+// v1.163.0 (slice C3): a fact an operator correction has dealt with — the
+// correction targets the fact id and resolves to `eliminated` (a commit) or
+// `check` (a proven check) — is RETIRED: left out of every recall and search
+// surface, because the rule now lives in code. `includeRetired: true` keeps
+// it, labelled `retired: true, retiredBy: <correction id>` (memory list and
+// the --include-retired flags). `workRoot` is where checks.json lives.
+export async function factsWithTrust(repoRoot, { includeRetired = false, workRoot = repoRoot } = {}) {
   const [facts, events] = await Promise.all([currentFacts(repoRoot), readAll(repoRoot)]);
   const trust = trustStates(events);
   const retired = supersededByEvents(events);
+  const byCorrection = await retiredByCorrection(events, repoRoot, workRoot);
   return facts
     .filter((f) => !retired.has(f.id))
-    .map((f) => ({ ...f, ...trustFor(f, trust) }));
+    .filter((f) => includeRetired || !byCorrection.has(f.id))
+    .map((f) => ({ ...f, ...trustFor(f, trust), ...(byCorrection.has(f.id) ? { retired: true, retiredBy: byCorrection.get(f.id) } : {}) }));
+}
+
+// Map factId → correction id, for facts a correction has retired.
+// corrections.mjs is loaded lazily: most repos have no fact-targeting
+// correction, and this keeps hindsight's import graph unchanged.
+export async function retiredByCorrection(events, stateRoot, workRoot = stateRoot) {
+  const any = (Array.isArray(events) ? events : []).some((e) => e?.type === 'OPERATOR_FEEDBACK' && e.data?.kind === 'correction' && typeof e.data?.target === 'string' && e.data.target.startsWith('mem_'));
+  if (!any) return new Map();
+  const { retiredFactIds } = await import('./corrections.mjs');
+  return retiredFactIds({ events, stateRoot, workRoot });
 }
 
 // Record an approval/revocation. Refuses unknown fact ids so trust events
@@ -441,8 +460,10 @@ export async function readMemory(repoRoot) {
   } catch { return []; }
 }
 
-export async function searchMemory(repoRoot, query, { kind = null, limit = 50 } = {}) {
-  const all = await readMemory(repoRoot);
+export async function searchMemory(repoRoot, query, { kind = null, limit = 50, includeRetired = false, workRoot = repoRoot } = {}) {
+  const events = await readAll(repoRoot);
+  const byCorrection = await retiredByCorrection(events, repoRoot, workRoot);
+  const all = (await readMemory(repoRoot)).filter((f) => includeRetired || !(f && byCorrection.has(f.id)));
   const q = (query || '').toLowerCase();
   // Type-guarded filtering (r4 major 4): one corrupt row (object text,
   // non-array tags) must not throw and disable the whole search surface.
@@ -465,7 +486,7 @@ export async function searchMemory(repoRoot, query, { kind = null, limit = 50 } 
   // are shaped for size (r3 major 4); a match beyond the text cap gets a
   // matchSnippet window so the hit stays visible (r4 minor 9). Trust is
   // computed on the RAW row before shaping.
-  const trust = trustStates(await readAll(repoRoot));
+  const trust = trustStates(events);
   const capStr = (s, n) => { const v = String(s ?? ''); return v.length > n ? v.slice(0, n) : v; };
   return out.slice(-lim).map((f) => {
     const text = safeText(f);
@@ -483,6 +504,7 @@ export async function searchMemory(repoRoot, query, { kind = null, limit = 50 } 
       },
       ...(typeof f.supersedes === 'string' ? { supersedes: capStr(f.supersedes, 256) } : {}),
       ...trustFor(f, trust),
+      ...(byCorrection.has(f.id) ? { retired: true, retiredBy: byCorrection.get(f.id) } : {}),
     };
     if (text.length > 2000) {
       row.textTruncated = true;

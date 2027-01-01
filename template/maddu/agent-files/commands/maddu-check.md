@@ -17,6 +17,9 @@ The operator asked about the declared checks, or wants a lesson turned into a ch
   `checks.json` entry (kind, paths, pattern or command, a `fix` line, and the
   correction id in `sources`) and show it to the operator before writing it.
   Never invent a pattern the operator did not agree to.
+- (v1.163.0+) Give the entry an `example` (the violation it must catch) and
+  confirm it with `./maddu/run check run --id <id> --example` before
+  proposing `correct resolve <correction-id> --check <id>`.
 - `./maddu/run check baseline` only when the operator explicitly asks: it
   loosens the check (matches present now stop failing).
 

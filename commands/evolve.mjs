@@ -29,7 +29,7 @@
 import { createHash } from 'node:crypto';
 import { parseFlags } from './_args.mjs';
 import { findRepoRoot } from './_resolve.mjs';
-import { loadLib } from './_libroot.mjs';
+import { loadLib, loadLibOptional } from './_libroot.mjs';
 import { envActingSid } from './_spine.mjs';
 
 const ANSI = {
@@ -42,6 +42,131 @@ const ANSI = {
 function correctionIdFor(candidateId, destination, text) {
   const h = createHash('sha256').update([candidateId, destination, text].join('\x00')).digest('hex').slice(0, 12);
   return 'cor_' + h;
+}
+
+// ── adopt --as-check (v1.163.0, slice C3) ──────────────────────────────────
+// A recommendation becomes a DECLARED check plus the correction it answers.
+// Order is append-first: validate the merged checks.json, append the
+// correction (tagged evolve / rec-<hash> / adopt-<hash>), THEN write the entry
+// naming it. A crash in between leaves an open correction and no entry; the
+// re-run finds the correction by its adopt- tag (in any state) and writes the
+// entry — never a second correction. The check is declared, not enforced:
+// `maddu correct resolve <id> --check <check-id>` proves it.
+const CHECK_KINDS = ['pattern-absent', 'pattern-present', 'json-path', 'cmd'];
+const PLACEHOLDER_SOURCE = 'evt_00000000000000_000000';
+
+function hex12(v) { return createHash('sha256').update(String(v)).digest('hex').slice(0, 12); }
+function listFlag(v) { return String(v).split(',').map((x) => x.trim()).filter(Boolean); }
+
+function checkEntryFromFlags(flags) {
+  const need = (name) => {
+    const v = flags[name];
+    if (typeof v !== 'string' || !v.length) throw new Error(`--${name} is required with --as-check`);
+    return v;
+  };
+  // Every flag is also read statically below (flags.x / flags['x']) — the
+  // flag-allowlist generator cannot see need()'s dynamic reads.
+  if (flags['check-id'] === undefined || flags.kind === undefined || flags.fix === undefined) throw new Error('--as-check needs --check-id, --kind and --fix');
+  const entry = { id: need('check-id'), kind: need('kind'), fix: need('fix') };
+  if (!CHECK_KINDS.includes(entry.kind)) throw new Error(`--kind must be one of ${CHECK_KINDS.join('|')}`);
+  if (entry.kind === 'pattern-absent' || entry.kind === 'pattern-present') {
+    if (flags.paths === undefined || flags.pattern === undefined) throw new Error(`--kind ${entry.kind} needs --paths and --pattern`);
+    entry.paths = listFlag(need('paths'));
+    entry.pattern = need('pattern');
+    if (flags['example-text'] !== undefined || flags['example-path'] !== undefined) {
+      entry.example = { path: need('example-path'), text: need('example-text') };
+    }
+  } else if (entry.kind === 'json-path') {
+    if (flags.file === undefined || flags.path === undefined || flags.equals === undefined) throw new Error('--kind json-path needs --file, --path and --equals');
+    entry.file = need('file');
+    entry.path = need('path');
+    const raw = need('equals');
+    try { entry.equals = JSON.parse(raw); } catch { entry.equals = raw; }
+    if (flags['example-text'] !== undefined) entry.example = { text: need('example-text') };
+  } else {
+    if (flags.run === undefined) throw new Error('--kind cmd needs --run');
+    entry.run = need('run');
+  }
+  return entry;
+}
+
+async function adoptAsCheck(repoRoot, rec, flags) {
+  const { join } = await import('node:path');
+  const { mkdir, readFile, rename, writeFile } = await import('node:fs/promises');
+  const spine = await loadLib('spine.mjs');
+  const corrections = await loadLib('corrections.mjs');
+  const dc = await loadLib('declared-checks.mjs');
+  const { withAppendLock } = await loadLib('append-lock.mjs');
+  const die = (msg, code = 1) => { console.error(`evolve: ${msg}`); process.exit(code); };
+
+  let entry;
+  try { entry = checkEntryFromFlags(flags); } catch (e) { die(e.message, 2); }
+  const adoptTag = 'adopt-' + hex12(rec.recId + '\u0000' + entry.id);
+  const recTag = 'rec-' + hex12(rec.recId);
+  const cfgDir = join(repoRoot, '.maddu', 'config');
+  const cfgPath = join(cfgDir, 'checks.json');
+
+  const readDoc = async () => {
+    let raw;
+    try { raw = await readFile(cfgPath, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { schemaVersion: 1, checks: [] }; throw e; }
+    const doc = JSON.parse(raw);
+    dc.validateChecks(doc); // an invalid file is never merged into
+    return doc;
+  };
+  // Everything happens under checks.lock (Codex diff review R1 #6): the
+  // conflict check, the merged-file validation, the correction lookup/append
+  // (corrections.lock, taken second — the documented order) and the entry
+  // write. A rejected adoption therefore never leaves a correction behind,
+  // and two adoptions racing for one id cannot both append.
+  await mkdir(cfgDir, { recursive: true });
+  await mkdir(join(repoRoot, '.maddu', 'state'), { recursive: true });
+  const findTagged = (events) => events.find((e) => e.type === 'OPERATOR_FEEDBACK' && e.data?.kind === 'correction' && Array.isArray(e.data.tags) && e.data.tags.includes(adoptTag));
+  const outcome = await withAppendLock(join(cfgDir, 'checks.lock'), async () => {
+    let doc;
+    try { doc = await readDoc(); } catch (e) { return { err: `checks.json cannot be merged into: ${e.message}`, code: 1 }; }
+    const clash = doc.checks.find((c) => c.id === entry.id);
+    const tagged = findTagged(await spine.readAll(repoRoot));
+    if (clash) {
+      if (tagged && Array.isArray(clash.sources) && clash.sources.includes(tagged.id)) return { found: { id: tagged.id, reused: true }, already: true };
+      return { err: `a check named "${entry.id}" already exists${tagged ? ` and does not name ${tagged.id}` : ''} — pick another --check-id`, code: 1 };
+    }
+    try { dc.validateChecks({ ...doc, checks: [...doc.checks, { ...entry, sources: [PLACEHOLDER_SOURCE] }] }); }
+    catch (e) { return { err: `the check is not valid: ${e.message}`, code: 2 }; }
+
+    const found = await withAppendLock(join(repoRoot, '.maddu', 'state', 'corrections.lock'), async () => {
+      const have = findTagged(await spine.readAll(repoRoot));
+      if (have) return { id: have.id, reused: true };
+      const text = corrections.checkText(`${rec.summary}\n\nAdopted from evolve recommendation ${rec.recId} as check ${entry.id}. ${rec.draft || ''}`.trim(), 'the correction');
+      const stored = await corrections.storeText(repoRoot, text);
+      const ev = await spine.append(repoRoot, {
+        type: spine.EVENT_TYPES.OPERATOR_FEEDBACK,
+        actor: await envActingSid(),
+        data: { kind: 'correction', digest: stored.digest, tags: ['evolve', recTag, adoptTag] },
+      });
+      return { id: ev.id, reused: false };
+    }, { maxWaitMs: 10000 });
+
+    if (process.env.__MADDU_TEST_CRASH_AFTER_APPEND__ === '1') process.exit(70);
+
+    const next = { ...doc, checks: [...doc.checks, { ...entry, sources: [found.id] }] };
+    dc.validateChecks(next);
+    const tmp = `${cfgPath}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(next, null, 2) + '\n');
+    await rename(tmp, cfgPath);
+    return { found, already: false };
+  }, { maxWaitMs: 10000 }).catch((e) => ({ err: e.message, code: 1 }));
+  if (outcome.err) die(outcome.err, outcome.code);
+  const found = outcome.found;
+  const written = { already: outcome.already };
+
+  // A retry that reuses the correction and finds the entry already written
+  // (or only writes checks.json) appends nothing to the spine: declared.
+  if (found.reused) (await loadLibOptional('mutation-witness.mjs'))?.witnessNoop?.(written.already ? 'as-check-already-adopted' : 'as-check-entry-after-crash');
+  const out = { recId: rec.recId, checkId: entry.id, correction: found.id, reusedCorrection: found.reused, alreadyAdopted: written.already, wrote: written.already ? null : '.maddu/config/checks.json' };
+  if (flags.json) { process.stdout.write(JSON.stringify(out, null, 2) + '\n'); return; }
+  if (written.already) console.log(`already adopted: check ${entry.id} names correction ${found.id} — nothing written`);
+  else console.log(`declared check ${entry.id} in .maddu/config/checks.json, answering correction ${found.id}${found.reused ? ' (reused)' : ''}`);
+  console.log(`${ANSI.dim}declared, not enforced: prove it with \`maddu correct resolve ${found.id} --check ${entry.id}\`${ANSI.reset}`);
 }
 
 function renderRec(r) {
@@ -93,6 +218,12 @@ export default async function evolve(argv) {
     console.error('evolve: the no-op recommendation adopts itself — nothing to write.');
     process.exit(1);
   }
+  if (flags['as-check'] !== undefined) {
+    if (flags['as-check'] !== true) { console.error('evolve: --as-check takes no value'); process.exit(2); }
+    if (flags.to !== undefined) { console.error('evolve: --as-check and --to are different destinations — pass one'); process.exit(2); }
+    await adoptAsCheck(repoRoot, rec, flags);
+    return;
+  }
 
   // Correction-class recs (category 'memory') can be routed by the OPERATOR
   // to either correction destination; --to is invalid for other categories.
@@ -141,15 +272,10 @@ export default async function evolve(argv) {
         actor,
         data: { correctionId, category: 'evolve', destination: 'agent-file', target: 'CLAUDE.md', correction },
       });
-      // Rebuild the marker block from the SPINE (the same projection learn run
-      // uses), so the block and the record cannot diverge.
-      const all = await spine.readAll(repoRoot);
-      const byId = new Map();
-      for (const ev of all) {
-        const d = ev?.data || {};
-        if (ev?.type === 'LEARN_CORRECTION_WRITTEN' && d.destination === 'agent-file' && d.correction) byId.set(d.correction.id, d.correction);
-      }
-      await learn.writeAgentFileBlock(repoRoot, 'CLAUDE.md', [...byId.values()]);
+      // Rebuild the marker block from the SPINE through learn.bulletGroups (the
+      // projection every writer and the learn gate share), so the block and
+      // the record cannot diverge.
+      await learn.rebuildAgentBlockLocked({ workRoot: repoRoot, stateRoot: repoRoot, readEvents: () => spine.readAll(repoRoot) });
       result.wrote = 'CLAUDE.md (maddu-learn block)';
       result.event = 'LEARN_CORRECTION_WRITTEN(agent-file)';
     }
@@ -169,7 +295,7 @@ export default async function evolve(argv) {
     // gate / workflow / tool-pattern: draft only — no existing writer.
     // Mutation-witness declared no-op: this arm prints a draft and writes
     // nothing (the genuinely append-free adoption branch).
-    const { loadLibOptional } = await import('./_libroot.mjs');
+
     (await loadLibOptional('mutation-witness.mjs'))?.witnessNoop?.('draft-only-adoption');
     if (flags.json) {
       process.stdout.write(JSON.stringify({ ...result, draftOnly: true, draft: rec.draft, instructions: rec.category === 'gate' ? 'place as .maddu/gates/<id>.mjs (operator-owned dir)' : 'apply manually — no programmatic write path exists for this category' }, null, 2) + '\n');

@@ -12,12 +12,15 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { parseFlags } from './_args.mjs';
-import { loadSpineLib, resolveRepoRoot } from './_spine.mjs';
+import { loadSpineLib, resolveRepoRoot, resolveWorkAndStateRoots } from './_spine.mjs';
 
 export default async function command(argv) {
   const { flags } = parseFlags(argv);
   const { paths, spine, projections } = await loadSpineLib();
   const repoRoot = await resolveRepoRoot(paths);
+  // v1.163.0: retirement reads checks.json from the WORK root (a worktree's
+  // branch carries its own checks); facts and the spine live in the state root.
+  const workRoot = (await resolveWorkAndStateRoots(paths))?.workRoot || repoRoot;
 
   // Load handoff renderer from the same runtime tree the projector came from.
   const handoffMod = await loadHandoff(repoRoot);
@@ -133,7 +136,7 @@ export default async function command(argv) {
       // inspection surface is `maddu memory recall`, which has no injection
       // semantics). Witnessed or absent; never silent.
       if (!flags['dry-run'] && hindsight?.factsWithTrust && recall?.buildRecallPacket) {
-        const facts = await hindsight.factsWithTrust(repoRoot);
+        const facts = await hindsight.factsWithTrust(repoRoot, { workRoot });
         const activeLane = (baseCtx.laneClaims || []).find((c) => c.sessionId === baseCtx.activeSession?.id)?.lane
           || (baseCtx.laneClaims || [])[0]?.lane || null;
         recallPacket = recall.buildRecallPacket({ facts, query: '', lane: activeLane, tags });
@@ -145,7 +148,7 @@ export default async function command(argv) {
           // rebuild plus per-fact approval hashes ON THE WITNESS (verified by
           // the gate against the approval state at that spine position) close
           // the detection gap; maddu's single-writer model closes the rest.
-          const fresh = await hindsight.factsWithTrust(repoRoot);
+          const fresh = await hindsight.factsWithTrust(repoRoot, { workRoot });
           recallPacket = recall.buildRecallPacket({ facts: fresh, query: '', lane: activeLane, tags });
           // The witness references the APPROVAL EVENT by id (r5 major 2) so
           // validation survives cross-partition team-sync reordering.

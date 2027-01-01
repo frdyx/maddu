@@ -11,6 +11,50 @@ narrative summary.
 
 ---
 
+## [v1.163.0] · 2027-01-02 · enforced means proven
+
+Slice C3 of the corrections-become-checks plan. A correction now ends in one of
+four dispositions, and "closed by a check" is a claim Máddu re-checks every time
+it shows it.
+
+- **`maddu correct resolve <id> --check <check-id>`.** The check must list the
+  correction in `sources`, have severity `fail`, not be `cmd`, and carry a
+  new `example` key: the violation it must catch. The proof plants the example
+  alone in a temporary repository and requires a real violation there (a
+  timeout, scanner error or too many hits does not count), then requires the
+  real tree to pass while reading files, with nothing skipped. The stored reason
+  is a hash of the entry as written plus its ratchet allowance, re-checked under
+  the checks, baseline and corrections locks before the append.
+- **One resolver decides every state.** Stored reason text is re-hashed before
+  it counts. A `check` disposition whose entry or allowance changed is
+  `check-stale`; one whose files are gone or skipped is `check-uncovered`;
+  one with missing or altered reason text is `unverifiable`. All three count
+  as open. `correct status` counts read `open · check · eliminated · prose ·
+  rejected`.
+- **Gate `corrections-dispositioned`** (builtin, severity `warn`): corrections
+  open more than 14 days (oldest five named), stale, uncovered and unverifiable
+  proofs, check `sources` that name no correction, and an invalid
+  `checks.json`.
+- **`--prose` writes the learn bullet.** The correction's text becomes one
+  line in the `CLAUDE.md` learn block and stands only while the correction
+  resolves to `prose`. `learn run`, federation, `evolve` and `correct`
+  rebuild the block through one projection, which the
+  `learn-corrections-coherent` gate checks against; existing bullets stay.
+- **Retired facts.** `maddu correct "…" --target <mem-id>` can point at a
+  memory fact. When that correction resolves as `eliminated` or a proven
+  `check`, the fact leaves recall and search (`--include-retired` shows it),
+  `memory list` labels it, and `memory approve` refuses it even with
+  `--force`.
+- **`maddu evolve adopt <rec> --as-check`** turns a recommendation into a
+  declared check plus the correction it answers, safe to re-run after a crash.
+- **`maddu learn` can route a candidate to `check-candidate`**: it opens a
+  correction marked "from learn (machine)" instead of writing prose.
+- **`maddu check run --id <id> --example`** runs a check on its example alone.
+
+No event-contract change.
+
+---
+
 ## [v1.162.0] · 2027-01-01 · a lesson can end in a check that runs
 
 Slice C2 of the corrections-become-checks plan. Until now the only place to put
