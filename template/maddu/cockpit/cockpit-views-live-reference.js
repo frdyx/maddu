@@ -261,13 +261,14 @@ export function renderDashboard(ctx) {
 
         // Workers donut
         const w = proj.workers || [];
-        const wCounts = { running: 0, stuck: 0, exited: 0, killed: 0 };
+        const wCounts = { running: 0, stuck: 0, exited: 0, killed: 0, dismissed: 0 };
         for (const x of w) wCounts[x.status] = (wCounts[x.status] || 0) + 1;
         const workersDonut = donut([
           { label: 'running', value: wCounts.running, tone: 'ok' },
           { label: 'stuck',   value: wCounts.stuck,   tone: 'danger' },
           { label: 'exited',  value: wCounts.exited,  tone: 'neutral' },
-          { label: 'killed',  value: wCounts.killed,  tone: 'warn' }
+          { label: 'killed',  value: wCounts.killed,  tone: 'warn' },
+          { label: 'dismissed', value: wCounts.dismissed, tone: 'warn' }
         ], { centerLabel: w.length === 1 ? 'worker' : 'workers' });
         workersPanel.replaceChild(workersDonut, workersPanel.lastChild);
       } else {

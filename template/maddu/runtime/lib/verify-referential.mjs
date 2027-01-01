@@ -327,7 +327,10 @@ export function makeReferentialStep(ctx) {
 
         case 'WORKER_HEARTBEAT':
         case 'WORKER_EXITED':
-        case 'WORKER_KILLED': {
+        case 'WORKER_KILL_REQUESTED':
+        case 'WORKER_KILLED':
+        case 'WORKER_KILL_FAILED':
+        case 'WORKER_DISMISSED': {
           const wid = ev.data?.id;
           if (wid && !spawnedWorkers.has(wid)) {
             push(issue('WARN', 'orphan_worker_event',

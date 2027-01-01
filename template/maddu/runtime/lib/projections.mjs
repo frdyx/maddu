@@ -373,6 +373,7 @@ export async function project(repoRoot) {
           command: ev.data.command || null,
           args: ev.data.args || [],
           pid: ev.data.pid || null,
+          proc: ev.data.proc || null,
           startedAt: ev.ts,
           lastHeartbeat: ev.ts,
           status: 'running',
@@ -385,13 +386,19 @@ export async function project(repoRoot) {
         if (w && w.status === 'running') {
           w.lastHeartbeat = ev.ts;
           if (ev.data.focus) w.focus = ev.data.focus;
+        } else if (w?.clearedAt) {
+          // A sign of life after we stopped counting it: keep it visible.
+          w.lateHeartbeatAt = ev.ts;
         }
         break;
       }
       case 'WORKER_EXITED': {
         const w = workers.get(ev.data.id);
         if (!w) break;
-        w.status = 'exited';
+        // The parent of a killed worker reports its exit too; that is the kill
+        // arriving a second time, not the worker ending on its own.
+        if (w.status !== 'killed') w.status = 'exited';
+        if (!w.killFailed?.unresolved) w.killFailed = null;
         w.exitedAt = ev.ts;
         w.exitCode = ev.data.exitCode ?? null;
         break;
@@ -399,8 +406,39 @@ export async function project(repoRoot) {
       case 'WORKER_KILLED': {
         const w = workers.get(ev.data.id);
         if (!w) break;
-        w.status = 'killed';
+        // Before contract 1.24.0 this event was written without stopping
+        // anything, so without `confirmed` it is only a dismissal.
+        w.status = ev.data.confirmed === true ? 'killed' : 'dismissed';
         w.exitedAt = ev.ts;
+        w.clearedAt = ev.ts;
+        w.killedBy = ev.actor || null;
+        w.killFailed = null;
+        break;
+      }
+      case 'WORKER_KILL_REQUESTED': {
+        const w = workers.get(ev.data.id);
+        if (w) w.killRequestedAt = ev.ts;
+        break;
+      }
+      case 'WORKER_KILL_FAILED': {
+        const w = workers.get(ev.data.id);
+        // A refused retry says nothing about processes an earlier kill left.
+        if (w && (ev.data.unresolved === true || !w.killFailed?.unresolved)) w.killFailed = { at: ev.ts, code: ev.data.code || null, detail: ev.data.detail || null, unresolved: ev.data.unresolved === true };
+        break;
+      }
+      case 'WORKER_DISMISSED': {
+        const w = workers.get(ev.data.id);
+        // Dismissing hides a live worker; it never rewrites a known ending.
+        if (!w) break;
+        if (ev.data.processGone === true) {
+          w.processGone = true;
+          if (!w.killFailed?.unresolved) w.killFailed = null;
+        }
+        if (w.status !== 'running') break;
+        w.status = 'dismissed';
+        w.exitedAt = ev.ts;
+        // Outlives a later exit, so a heartbeat after both is still noticed.
+        w.clearedAt = ev.ts;
         w.killedBy = ev.actor || null;
         break;
       }

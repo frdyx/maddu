@@ -15,8 +15,8 @@ The shell shows in every route:
 - **Approvals badge** — open approvals count.
 - **Mailbox badge** — total unread across all lanes.
 - **Tasks badge** — open tasks.
-- **Stuck banner** — appears when any worker is silent >15 s. Dismiss via `/kill <workerId>` in the composer or `maddu worker kill <id>`.
-- **Slash-command composer** — bottom of every route. Type `/` to see commands: `/resume`, `/steer`, `/goal`, `/rollback`, `/stop`, `/usage`, `/skills`, `/runtime`, `/approve`, `/kill`.
+- **Stuck banner** — appears when any worker is silent >15 s. `/kill <workerId>` in the composer (or `maddu worker kill <id>`) stops the worker's process; `/dismiss <workerId>` only clears the banner.
+- **Slash-command composer** — bottom of every route. Type `/` to see commands: `/resume`, `/steer`, `/goal`, `/rollback`, `/stop`, `/usage`, `/skills`, `/runtime`, `/approve`, `/kill`, `/dismiss`.
 - **`?` keyboard shortcut** — opens the Docs popup, which renders every page under `docs/` via `/bridge/docs`.
 
 ## Rail organization — collapse, recent, search *(v1.0.1)*

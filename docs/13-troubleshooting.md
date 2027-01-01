@@ -45,9 +45,9 @@ Re-run `maddu doctor` to confirm.
 
 ## Stuck worker banner won't clear
 
-A worker that hasn't heartbeat for >15 s appears as `stuck` in the cockpit. Two ways to clear:
+A worker that hasn't heartbeat for >15 s appears as `stuck` in the cockpit. If the worker may still be running, stop it. That also clears the banner. Two ways:
 
-1. Kill via the slash composer:
+1. Via the slash composer:
    ```
    /kill wkr_2026...
    ```
@@ -56,7 +56,9 @@ A worker that hasn't heartbeat for >15 s appears as `stuck` in the cockpit. Two 
    $ maddu worker kill wkr_2026... --reason "stuck after slice 14"
    ```
 
-Either path appends a `WORKER_KILLED` event; the banner clears on the next poll.
+The banner clears on the next poll, once the process is confirmed gone.
+
+If Máddu refuses because it cannot tell whether the pid is still the worker, check the recorded pid (`maddu worker show <id>`) and stop the process yourself. Then clear the banner with `/dismiss <id>` or `maddu worker dismiss <id>`, which only changes the record.
 
 ## OAuth token not detected
 

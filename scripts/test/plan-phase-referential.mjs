@@ -30,7 +30,7 @@
 //
 // Exit codes: 0 = OK, 1 = assertion failed, 2 = harness error.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -236,6 +236,7 @@ async function main() {
       ['worker heartbeat', ['worker', 'heartbeat', 'wrk_typo']],
       ['worker exit', ['worker', 'exit', 'wrk_typo', '--code', '0']],
       ['worker kill', ['worker', 'kill', 'wrk_typo']],
+      ['worker dismiss', ['worker', 'dismiss', 'wrk_typo']],
     ]) {
       const r = run(args, repo);
       ok(`twins: ${label} on unknown id → exit 3`, r.status === 3, `status ${r.status}`);
@@ -276,6 +277,26 @@ async function main() {
       ok('twins: heartbeat AFTER exit → exit 3 (fold would discard it)', dead.status === 3, `status ${dead.status}`);
       ok('twins: refusal explains the terminal status', /is exited/.test(dead.stderr || ''), (dead.stderr || '').slice(0, 80));
       ok('twins: no heartbeat appended for the terminal worker', await countEvents(repo, 'WORKER_HEARTBEAT') === beats);
+
+      // `worker dismiss` is record-only. Pin the wording to the behaviour with a
+      // REAL process: it survives, and the output must not claim otherwise.
+      // (`worker kill` stops the process: scripts/test/worker-kill.mjs.)
+      const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+      try {
+        const kr = run(['worker', 'register', '--session', sid, '--command', 'sleeper', '--pid', String(sleeper.pid)], repo);
+        const kid = (/wrk_[0-9a-z_]+/.exec(kr.stdout || '') || [])[0];
+        const k = run(['worker', 'dismiss', kid], repo);
+        ok('dismiss: exits 0 and records one event', k.status === 0 && await countEvents(repo, 'WORKER_DISMISSED') === 1, `status ${k.status}`);
+        let alive = true;
+        try { process.kill(sleeper.pid, 0); } catch { alive = false; }
+        ok('dismiss: the process is still running (record-only)', alive);
+        ok('dismiss: output says the process was not stopped', /process not stopped/.test(k.stdout || ''), (k.stdout || '').trim());
+        ok('dismiss: output names the recorded pid', (k.stdout || '').includes(`pid: ${sleeper.pid}`), (k.stdout || '').trim());
+        const show = run(['worker', 'show', kid], repo).stdout || '';
+        ok('dismiss: show says dismissed, not exited', /dismissed:.*process not stopped/.test(show) && !/exited:/.test(show), show.trim());
+      } finally {
+        sleeper.kill();
+      }
     }
 
     await rm(repo, { recursive: true, force: true });

@@ -2,7 +2,7 @@
 //
 // Extracted from server.js's handleBridge if-chain (v1.33.0), batched because
 // each is the same clean lib-backed shape:
-//   routeWorkers — /bridge/workers/*   (Phase B5, spawn/heartbeat/exit/kill)
+//   routeWorkers — /bridge/workers/*   (Phase B5, spawn/heartbeat/exit/kill/dismiss)
 //   routeSkills  — /bridge/skills/*    (Phase B4, SKILL.md recipes)
 //   routeTasks   — /bridge/tasks/*     (Phase B3, kanban tasks)
 //   routeMailbox — /bridge/mailbox/*   (Phase B2, cross-lane bus)
@@ -16,6 +16,7 @@
 // shim that preserves the original `return sendJson(...)` flow verbatim.
 
 import { append, EVENT_TYPES, genWorkerId, genTaskId, readAll } from './spine.mjs';
+import { killWorker, dismissWorker } from './worker-kill.mjs';
 import { witnessNoop } from './mutation-witness.mjs';
 import { project } from './projections.mjs';
 import { redactSpawn } from './secret-scan.mjs';
@@ -71,7 +72,10 @@ export async function routeWorkers({ req, res, path, repoRoot }) {
       {
         const w = (await project(repoRoot)).workers.find((x) => x.id === id);
         if (!w) return reply(res, 404, { error: 'worker not found', id });
-        if (w.status !== 'running' && w.status !== 'stuck') {
+        // A worker we killed or dismissed (clearedAt) still gets one, even if an
+        // exit was recorded since: a process that proves it is alive
+        // after we stopped counting it must not be silenced.
+        if (w.status === 'exited' && !w.clearedAt) {
           return reply(res, 409, { error: 'worker is not live', id, status: w.status });
         }
       }
@@ -106,16 +110,18 @@ export async function routeWorkers({ req, res, path, repoRoot }) {
     if (rest.endsWith('/kill') && req.method === 'POST') {
       const id = rest.slice(0, -'/kill'.length);
       const body = (await readBody(req)) || {};
-      if (!(await project(repoRoot)).workers.find((x) => x.id === id)) {
-        return reply(res, 404, { error: 'worker not found', id });
-      }
-      await append(repoRoot, {
-        type: EVENT_TYPES.WORKER_KILLED,
-        actor: body.by || null,
-        lane: null,
-        data: { id, reason: body.reason || null }
-      });
-      return reply(res, 200, { ok: true });
+      const r = await killWorker(repoRoot, id, { by: body.by || null, reason: body.reason || null });
+      if (r.status === 'not-found') return reply(res, 404, { error: 'worker not found', id });
+      if (r.status === 'stopped' || r.status === 'ended') return reply(res, 200, { ok: true, id, ...r });
+      const lead = r.status === 'refused' ? 'process not stopped' : 'process may still be running';
+      return reply(res, r.status === 'refused' ? 409 : 500, { error: `${lead}: ${r.detail}${r.unrecorded ? ' The event log could not be written, so this is not recorded.' : ''}`, id, ...r });
+    }
+    if (rest.endsWith('/dismiss') && req.method === 'POST') {
+      const id = rest.slice(0, -'/dismiss'.length);
+      const body = (await readBody(req)) || {};
+      const r = await dismissWorker(repoRoot, id, { by: body.by || null, reason: body.reason || null });
+      if (r.status === 'not-found') return reply(res, 404, { error: 'worker not found', id });
+      return reply(res, 200, { ok: true, id, ...r });
     }
     if (req.method === 'GET' && !rest.includes('/')) {
       const proj = await project(repoRoot);

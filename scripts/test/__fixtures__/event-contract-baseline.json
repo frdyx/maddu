@@ -1,6 +1,6 @@
 {
-  "version": "1.23.0",
-  "fingerprint": "3e4a2d9d",
+  "version": "1.24.0",
+  "fingerprint": "0baf4078",
   "shape": {
     "envelope": {
       "actor": "string|null",
@@ -1770,6 +1770,14 @@
           "scopeNonce": "string|null?"
         }
       },
+      "WORKER_DISMISSED": {
+        "frozen": false,
+        "data": {
+          "id": "string",
+          "processGone": "boolean",
+          "reason": "string|null"
+        }
+      },
       "WORKER_ENV_FILTERED": {
         "frozen": false,
         "data": {
@@ -1802,7 +1810,26 @@
       "WORKER_KILLED": {
         "frozen": false,
         "data": {
+          "confirmed": "boolean?",
           "id": "string",
+          "processes": "number?",
+          "reason": "string|null"
+        }
+      },
+      "WORKER_KILL_FAILED": {
+        "frozen": false,
+        "data": {
+          "code": "string",
+          "detail": "string|null",
+          "id": "string",
+          "unresolved": "boolean"
+        }
+      },
+      "WORKER_KILL_REQUESTED": {
+        "frozen": false,
+        "data": {
+          "id": "string",
+          "pid": "number|null",
           "reason": "string|null"
         }
       },
@@ -1816,6 +1843,7 @@
           "log": "string",
           "modelHint": "string|null",
           "pid": "number|null",
+          "proc": "object|null?",
           "runtime": "string",
           "sessionId": "string|null",
           "stage": "string|null",

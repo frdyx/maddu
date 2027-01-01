@@ -56,7 +56,7 @@ maddu export --otel --endpoint <url> --header "Authorization: Bearer <token>"
 - **`ERROR`** (17) — a failed safety gate (`GATE_RAN` with `ok:false`,
   `status:fail`) and hard catches: `TRUST_VIOLATION_DETECTED`,
   `SECRET_DETECTED_IN_ARGV`, `IMPORT_REJECTED`, `MCP_PROVENANCE_MISMATCH`,
-  `WORKER_KILLED`, `BRIDGE_ORIGIN_REJECTED`, the `*_OUTBOUND_FAILED` comms events.
+  `WORKER_KILLED`, `WORKER_KILL_FAILED`, `BRIDGE_ORIGIN_REJECTED`, the `*_OUTBOUND_FAILED` comms events.
 - **`WARN`** (13) — a soft gate fail, plus forced/halted events:
   `LANE_CLAIM_FORCED`, `LOOP_HALTED`, `PIPELINE_HALTED`, `COORDINATOR_HALTED`,
   `SESSION_STALE_DETECTED`, `SESSION_AUTO_CLOSED`, `DRIFT_FLAGGED`,
