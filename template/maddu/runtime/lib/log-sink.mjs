@@ -21,11 +21,11 @@
 //     within a line (BEGIN mid-line, END followed by another BEGIN, several
 //     blocks, unterminated to end of stream): every block is replaced by one
 //     marker and its body is never written;
-//   - a line longer than LINE_MAX is NOT flushed in pieces (that would split
-//     redaction context): its first part, cut at a separator at least
-//     LINE_GUARD characters before the limit, is redacted and written with a
-//     marker, and the rest of that line is discarded; key-block state is
-//     still tracked through the discarded text;
+//   - a line longer than LINE_MAX is discarded WHOLE and replaced by one
+//     marker. Any cut would split redaction context (a key/value pair, URL
+//     userinfo, a BEGIN … PRIVATE KEY marker), so none of it is written.
+//     Key-block state is still tracked over the intact discarded text, with
+//     a carry so a marker straddling two chunks is still seen;
 //   - stops writing after maxBytes (default 64 MiB) with one marker, but keeps
 //     reading, so the worker never blocks or dies on a full pipe.
 //
@@ -40,15 +40,13 @@ import { redactText } from './secret-scan.mjs';
 
 export const LOG_MAX_BYTES = 64 * 1024 * 1024;
 export const LINE_MAX = 1024 * 1024;
-export const LINE_GUARD = 1024;
 const PEM_BEGIN = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const PEM_END = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const PEM_MARKER = '[REDACTED:private-key-block]';
 const SCAN_TAIL = 64; // longer than any BEGIN/END marker, for chunk-straddling markers
-const SEP = /[^A-Za-z0-9_\-+/=.:]/;
 
 // Pure, testable core: feed(text) / end() return redacted text to write.
-export function createRedactingSplitter({ lineMax = LINE_MAX, lineGuard = LINE_GUARD } = {}) {
+export function createRedactingSplitter({ lineMax = LINE_MAX } = {}) {
   let buf = '';
   let inPem = false;
   let discarding = false; // inside the dropped remainder of an over-long line
@@ -105,18 +103,12 @@ export function createRedactingSplitter({ lineMax = LINE_MAX, lineGuard = LINE_G
         buf = buf.slice(i + 1);
       }
       if (buf.length > lineMax) {
-        // Over-long line: write a redacted prefix cut at a separator well
-        // before the limit, discard the rest of the line.
-        let cut = -1;
-        for (let k = lineMax - lineGuard; k > 0; k--) { if (SEP.test(buf[k])) { cut = k; break; } }
-        if (cut < 0) cut = 0;
-        const head = buf.slice(0, cut);
-        const rest = buf.slice(cut);
-        const o = segment(head);
-        out += o + (o ? ' ' : '') + `[maddu: line longer than ${lineMax} characters; rest of the line discarded]\n`;
-        buf = '';
+        // Over-long line: discard all of it (no cut can keep redaction
+        // context whole); track key-block state over the intact text.
+        out += `[maddu: line longer than ${lineMax} characters discarded]\n`;
         discarding = true; scanTail = '';
-        scanDiscarded(rest);
+        scanDiscarded(buf);
+        buf = '';
       }
       return out;
     },

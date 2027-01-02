@@ -102,11 +102,18 @@ async function intentFailCase() {
   await runtime(root, `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x');`);
   const failing = async (r, ev) => { if (ev.type === 'WORKER_SPAWN_INTENT') throw new Error('disk full (synthetic)'); return spine.append(r, ev); };
   let res = null, err = null;
-  try { res = await spawnWorker(root, 'w', { wait: true, task: 'n', cwd: root, deps: { append: failing } }); } catch (e) { err = e; }
+  const sinkMarker = join(root, 'SINK-STARTED.txt');
+  const probeSink = join(root, 'probe-sink.mjs');
+  await writeFile(probeSink, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(sinkMarker)}, 'x');\n`);
+  try { res = await spawnWorker(root, 'w', { wait: true, task: 'n', cwd: root, deps: { append: failing, sinkPath: probeSink } }); } catch (e) { err = e; }
   await sleep(1500);
   ok('I2 intent not recorded: no process started', !existsSync(marker));
   ok('I2 intent not recorded: launch reports an error', !!(err || res?.error) && (res ? res.pid == null && res.exitCode === -1 : true), JSON.stringify(res?.error || err?.message || null));
+  ok('I2 intent not recorded: the log sink never started either', !existsSync(sinkMarker));
   ok('I2 no spawn record written', !(await events(root)).some((e) => e.type === 'WORKER_SPAWNED'));
+  // Control: the same probe sink DOES start when the intent is recorded.
+  const ctl = await spawnWorker(root, 'w', { wait: true, task: 'n', cwd: root, deps: { sinkPath: probeSink } });
+  ok('I2 control: with the intent recorded the probe sink starts', !!(await waitFor(async () => existsSync(sinkMarker), 5000)), JSON.stringify(ctl?.error || null));
   await rm(root, { recursive: true, force: true });
 }
 
@@ -234,16 +241,27 @@ async function descendantCase() {
 function splitterCases() {
   ok('S0 log-sink module exists', !!sink && typeof sink.createRedactingSplitter === 'function');
   if (!sink) return;
+  // lineGuard only matters to the pre-a1ce515+1 cut design (kept so the
+  // reviewer's exact input reproduces on the old code); it is ignored now.
   const mkS = () => sink.createRedactingSplitter({ lineMax: 2000, lineGuard: 100 });
   let sp = mkS();
   let out = sp.feed('x'.repeat(1950) + ' password: ') + sp.feed('example-secret-value\nnext line\n') + sp.end();
   ok('S1a line under the limit: key and value redacted together', !out.includes('example-secret-value') && /password: \[REDACTED/.test(out) && out.includes('next line'), out.slice(-60));
   sp = mkS();
   out = sp.feed('x'.repeat(1995) + ' password: ') + sp.feed('example-secret-value\nnext line\n') + sp.end();
-  ok('S1 over-long line: a value after the cut is not written', !out.includes('example-secret-value') && out.includes('rest of the line discarded') && out.includes('next line'), out.slice(-120));
+  ok('S1 over-long line: discarded whole, value not written', !out.includes('example-secret-value') && !out.includes('xxxx') && out.includes('characters discarded') && out.includes('next line'), out.slice(-120));
   sp = mkS();
   out = sp.feed('y'.repeat(1940) + ' ' + TOK + ' more') + sp.feed(' and more' + 'w'.repeat(100)) + sp.feed('\n') + sp.end();
-  ok('S1b over-long line: token past the cut not written, not even a prefix', !out.includes(TOK.slice(0, 8)) && out.includes('rest of the line discarded'), out.slice(-80));
+  ok('S1b over-long line: token not written, not even a prefix', !out.includes(TOK.slice(0, 8)) && out.includes('characters discarded'), out.slice(-80));
+  sp = mkS();
+  out = sp.feed('x'.repeat(1888) + ' -----BEGIN PRIVATE KEY-----' + 'x'.repeat(200)) + sp.feed('\n' + PEM_BODY[0] + '\n-----END PRIVATE KEY-----\nshown\n') + sp.end();
+  ok('S1f key BEGIN at the old cut point: body still suppressed', !out.includes(PEM_BODY[0]) && out.includes('shown'), out.slice(-80));
+  sp = mkS();
+  out = sp.feed('u'.repeat(1890) + ' https://alice:s3cretPassw0rdXYZ@') + sp.feed('host.example/path' + 'v'.repeat(200) + '\nok\n') + sp.end();
+  ok('S1g URL userinfo at the old cut point: password not written', !out.includes('s3cretPassw0rdXYZ') && out.includes('ok'), out.slice(-60));
+  sp = mkS();
+  out = sp.feed('q'.repeat(2100) + ' -----BEGIN PRIV') + sp.feed('ATE KEY-----\n' + PEM_BODY[1] + '\n-----END PRIVATE KEY-----\nafter\n') + sp.end();
+  ok('S1h key BEGIN straddling two chunks in a discarded line: body suppressed', !out.includes(PEM_BODY[1]) && out.includes('after'), out.slice(-60));
   sp = mkS();
   out = sp.feed('z'.repeat(2500) + ' -----BEGIN PRIVATE KEY-----') + sp.feed('\n' + PEM_BODY[0] + '\n-----END PRIVATE KEY-----\nvisible\n') + sp.end();
   ok('S1c key BEGIN inside the discarded part: body still suppressed', !out.includes(PEM_BODY[0]) && out.includes('visible'), out.slice(-80));

@@ -914,7 +914,7 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
       data: { id: workerId, runtime: name, command: spawnRec.command, args: spawnRec.args, log: logPath, sessionId: effectiveSession, stage: opts.stage || null, wrapper: wrapperPath ? (r.wrapper || 'custom') : null }
     });
   } catch (err) {
-    return { workerId, pid: null, log: logPath, error: `launch refused: the launch intent could not be recorded (${err.message})`, exitCode: -1 };
+    return { workerId, pid: null, log: logPath, error: `launch refused: the launch intent could not be recorded (${err.message})`, exitCode: -1, outcome: 'not-launched-unrecorded' };
   }
   let exitPromise = null;
   let sink = null, sinkDone = null;
@@ -1015,7 +1015,7 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
         await record(repoRoot, { type: EVENT_TYPES.WORKER_KILL_FAILED, actor: null, lane: null, data: { id: workerId, code: String(stop.code || stop.status || 'unconfirmed'), detail: reason.slice(0, 500), unresolved: true } });
       }
     } catch {}
-    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop, unresolved: !confirmed };
+    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop, unresolved: !confirmed, outcome: confirmed ? 'stopped' : 'unresolved' };
   }
   // v1.2.0 Phase 2 — WORKER_ENV_FILTERED event records what was allowed
   // and denied for this spawn. Denied list is KEYS ONLY — never values —
