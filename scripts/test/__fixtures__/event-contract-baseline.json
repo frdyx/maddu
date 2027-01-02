@@ -1,6 +1,6 @@
 {
-  "version": "1.24.0",
-  "fingerprint": "0baf4078",
+  "version": "1.25.0",
+  "fingerprint": "b2614187",
   "shape": {
     "envelope": {
       "actor": "string|null",
@@ -1444,6 +1444,7 @@
         "data": {
           "action": "string|null",
           "deliverables": "object|null",
+          "evidence": "array?",
           "gates": "array",
           "learnings": "array",
           "next": "array",

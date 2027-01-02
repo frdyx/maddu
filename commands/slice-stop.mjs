@@ -4,7 +4,12 @@
 //   maddu slice-stop [--session <id>] (--summary "..." | "<summary positional>")
 //                    [--lane <id>] [--action "..."] [--targets "a,b,c"]
 //                    [--paths "a/,b/"] [--gates "g1,g2"] [--learnings "A;B;C"]
-//                    [--next "X;Y"] [--reason "..."]
+//                    [--next "X;Y"] [--reason "..."] [--evidence "a.png,b.log"]
+//
+// --evidence (v1.164.0): hash review artifacts into data.evidence. Repeatable
+// and comma-separated. Every path is checked and hashed BEFORE any gate runs;
+// one bad path refuses the whole stop (exit 2) and nothing is appended.
+// A recorded hash is version identity, never proof.
 //
 // Comma-separated for plain lists; semicolon-separated for learnings/next
 // (because those entries often contain commas themselves).
@@ -20,7 +25,7 @@ import { readFile } from 'node:fs/promises';
 
 import { parseFlags, requireFlag } from './_args.mjs';
 import { loadSpineLib, resolveRepoRoot, resolveSessionId, resolveWorkAndStateRoots } from './_spine.mjs';
-import { loadLibOptional } from './_libroot.mjs';
+import { loadLib, loadLibOptional } from './_libroot.mjs';
 
 function csv(s) {
   if (!s || s === true) return [];
@@ -87,6 +92,19 @@ export default async function sliceStop(argv) {
   if (!sessionId) {
     console.error('--session required (or set MADDU_SESSION_ID, or run `maddu register` first)');
     process.exit(2);
+  }
+
+  // v1.164.0 (C4): evidence first — before the slice-scope and completion-claim
+  // gate runs emit GATE_RAN — so a refusal leaves this invocation with no event.
+  let evidence = null;
+  if (flags.evidence !== undefined) {
+    const evLib = await loadLib('evidence.mjs');
+    const got = await evLib.collectEvidence(workRoot, flags.evidence);
+    if (!got.ok) {
+      console.error(`--evidence refused${got.input ? ` (${got.input})` : ''}: ${got.reason}`);
+      process.exit(2);
+    }
+    evidence = got.evidence;
   }
 
   // Governance Phase 3: invoke the slice-scope gate before appending.
@@ -213,7 +231,8 @@ export default async function sliceStop(argv) {
       next: ssv(flags.next),
       reason: flags.reason || null,
       risk,
-      deliverables
+      deliverables,
+      ...(evidence ? { evidence } : {})
     }
   });
 
@@ -221,6 +240,9 @@ export default async function sliceStop(argv) {
   if (risk && risk.level !== 'none' && risk.level !== 'low') {
     const note = risk.signals.length ? ` — ${risk.signals.join('; ')}` : '';
     console.error(`  risk: ${risk.level}${note}`);
+  }
+  if (evidence) {
+    console.error(`  evidence: ${evidence.length} file(s) hashed — ${evidence.map((e) => `${e.path} ${e.sha256.slice(0, 12)}`).join(', ')}`);
   }
   if (deliverables && deliverables.missing.length) {
     console.error(`  deliverables: ${deliverables.missing.length} declared target(s) not found — ${deliverables.missing.join(', ')}`);

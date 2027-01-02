@@ -293,7 +293,13 @@
 // a dismissal. WORKER_SPAWNED gains `proc`, the launch record a later kill is
 // checked against. New event types and optional fields → additive → minor bump;
 // baseline refreshed with this change.
-export const EVENT_CONTRACT_VERSION = '1.24.0';
+//
+// 1.25.0 — `slice-stop --evidence`. SLICE_STOP gains optional `evidence`:
+// [{ path, sha256, bytes, kind }] — work-root-relative paths of review
+// artifacts with their content hashes, absent when the flag is not used. A
+// recorded hash is version identity only, never proof: readers must not count
+// evidence as a deliverable. Optional field → additive → minor bump.
+export const EVENT_CONTRACT_VERSION = '1.25.0';
 
 // The shared envelope — every spine event carries exactly these top-level keys.
 // Single source of truth for BOTH the generated JSON Schema / Markdown envelope
@@ -336,7 +342,7 @@ export const EVENT_SCHEMA = {
   LANE_REMOVED: { summary: "A lane was removed from the catalog.", data: { ok: 'boolean' } },
   LANE_DEFAULTS_SET: { summary: "Default lane assignments were configured.", data: { defaults: 'object' } },
   LANE_POLICY_SET: { summary: "A per-lane governance policy was set.", data: { policy: 'object' } },
-  SLICE_STOP: { summary: "A slice boundary was recorded with its summary, deliverables, and next step.", data: { action: 'string|null', gates: 'array', learnings: 'array', next: 'array', paths: 'array', reason: 'string|null', summary: 'string', targets: 'array', risk: 'object|null', deliverables: 'object|null' } },
+  SLICE_STOP: { summary: "A slice boundary was recorded with its summary, deliverables, and next step.", data: { action: 'string|null', gates: 'array', learnings: 'array', next: 'array', paths: 'array', reason: 'string|null', summary: 'string', targets: 'array', risk: 'object|null', deliverables: 'object|null', evidence: 'array?' } },
   INBOX_MESSAGE: { summary: "A message was written to a session inbox.", data: { kind: 'string', message: 'string', reason: 'string', scheduleId: 'string', scope: 'string', source: 'string?', text: 'string', to: 'string' } },
   APPROVAL_REQUESTED: { summary: "An action was submitted for operator approval.", data: { action: 'string|null', payload: 'object|null', summary: 'string|null', tool: 'string' } },
   APPROVAL_DECIDED: { summary: "A pending approval was approved or denied.", data: { approvalId: 'string', decision: 'string', reason: 'string|null', tool: 'string|null' } },

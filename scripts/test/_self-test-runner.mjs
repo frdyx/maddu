@@ -24,6 +24,7 @@ export const SKIPPABLE_TASKS = new Set([
   'cockpit-snapshot',
   'cockpit-command-bar',
   'cockpit-inspector',
+  'slice-evidence-cockpit',
   'cockpit-playwright',
   'worktree-attach',
   'worktree-coherence',

@@ -11,6 +11,39 @@ narrative summary.
 
 ---
 
+## [v1.164.0] · 2027-01-02 · evidence on slice-stop
+
+A minor release. A slice-stop can now point at what a reviewer should look at
+first, and the event records exactly which version of each file that was.
+
+- **`maddu slice-stop --evidence <path>`.** Screenshots, videos, state
+  charts, logs: each file is recorded on the `SLICE_STOP` event as
+  `{ path, sha256, bytes, kind }` in a new `evidence` field. The flag is
+  repeatable and takes a comma-separated list; at most 32 files per stop.
+- **A hash is version identity, never proof.** Evidence has its own field and
+  is never counted as a deliverable, so it can't turn a hedged "should work"
+  into a proven one for the completion-claim check or raise a lane's
+  autonomy score.
+- **Strict about what it accepts.** Each path must resolve, through links and
+  junctions, to a regular file inside the checkout; Windows device names,
+  namespace and UNC paths, alternate data streams and secret-looking names
+  (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`) are refused.
+  The file is hashed by descriptor, and a file replaced or changed while it is
+  read is refused. One bad path refuses the whole stop (exit 2) before any
+  gate runs, so nothing is recorded.
+- **The cockpit shows it.** The Roadmap slice index counts evidence files
+  (`· 2E`), and opening a stop lists each file with its recorded hash (the
+  full value on hover), size and kind. The cockpit shows recorded values; it
+  never reads or re-hashes a file.
+- **Event contract 1.25.0** (additive): `SLICE_STOP` gains the optional
+  `evidence` array. Stops without the flag are unchanged.
+
+New tests `slice-evidence` (45 rows; 5 platform rows not run on Windows) and
+`slice-evidence-cockpit` (13 rows). Most are red on v1.163.2; the rest
+guard behaviour that already held.
+
+---
+
 ## [v1.163.2] · 2027-01-02 · what the dogfood pass found
 
 A patch. Running the corrections loop on Máddu's own spine turned up three

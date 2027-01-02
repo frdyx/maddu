@@ -206,12 +206,14 @@ $ maddu slice-stop --session <id> --summary "<s>" \
     [--lane <id>] [--action "<a>"] \
     [--targets "f1,f2"] [--paths "p1,p2"] [--gates "g1,g2"] \
     [--learnings "A;B;C"] [--next "X;Y"] \
-    [--reason "<r>"]
+    [--reason "<r>"] [--evidence "shots/a.png,run.log"]
 ```
 
 Comma-separated for plain lists; semicolons for `--learnings` and `--next`. Auto-triggers hindsight extraction.
 
 Each stop also records two deterministic, WARN-only checks on the event (printed, never blocking): a **risk** level (`none`→`critical`, classified from the touched paths — auth/secret/token/schema/migration or a broad change rank highest) and a **deliverables** check (each `--targets` file that neither exists on disk nor shows in git is flagged as a hollow deliverable). A high/critical-risk slice escalates the post-stop auto-review past its cooldown. *(v1.17.0)*
+
+`--evidence` names review artifacts (screenshots, videos, state charts, logs) to record on the stop as `{ path, sha256, bytes, kind }` — repeatable, comma-separated, at most 32 files. Each must be a regular file inside the checkout after resolving links; one bad path refuses the whole stop (exit 2) and nothing is recorded. A recorded hash says which version of a file was pointed at, never that the work is right: evidence is not a deliverable. *(v1.164.0)*
 
 ## `maddu debt`
 
