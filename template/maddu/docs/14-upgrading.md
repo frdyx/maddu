@@ -7,7 +7,7 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
-### Unreleased (credentials, S02A)
+### v1.166.0
 
 - Credential stores are checked when read. A store that is unreadable,
   corrupt, of an unknown shape, not a regular file or (POSIX) readable by
