@@ -43,7 +43,10 @@ export const LINE_MAX = 1024 * 1024;
 const PEM_BEGIN = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const PEM_END = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const PEM_MARKER = '[REDACTED:private-key-block]';
-const SCAN_TAIL = 64; // longer than any BEGIN/END marker, for chunk-straddling markers
+// Carry for markers straddling two chunks while discarding. The marker grammar
+// allows any label length; a label longer than this that also straddles a
+// chunk boundary inside a discarded line is not recognised (documented limit).
+const SCAN_TAIL = 4096;
 
 // Pure, testable core: feed(text) / end() return redacted text to write.
 export function createRedactingSplitter({ lineMax = LINE_MAX } = {}) {
@@ -99,8 +102,15 @@ export function createRedactingSplitter({ lineMax = LINE_MAX } = {}) {
       buf += text;
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
-        out += line(buf.slice(0, i).replace(/\r$/, ''));
+        const l = buf.slice(0, i).replace(/\r$/, '');
         buf = buf.slice(i + 1);
+        if (l.length > lineMax) {
+          // A complete over-long line is discarded whole too (S02.4 r3).
+          out += `[maddu: line longer than ${lineMax} characters discarded]\n`;
+          segment(l, false);
+        } else {
+          out += line(l);
+        }
       }
       if (buf.length > lineMax) {
         // Over-long line: discard all of it (no cut can keep redaction

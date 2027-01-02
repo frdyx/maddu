@@ -1008,14 +1008,17 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
       : stop.status === 'ended' ? 'the process had already exited; its descendants were not confirmed stopped'
       : `the process was NOT confirmed stopped (${stop.status}${stop.code ? ` ${stop.code}` : ''})`;
     const reason = `launched, but the spawn record was not written (${err.message}); ${how}`;
+    let recorded = true;
     try {
       if (confirmed) {
         await record(repoRoot, { type: EVENT_TYPES.WORKER_EXITED, actor: null, lane: null, data: { id: workerId, exitCode: -1, reason, runtime: name, sessionId: effectiveSession } });
       } else {
         await record(repoRoot, { type: EVENT_TYPES.WORKER_KILL_FAILED, actor: null, lane: null, data: { id: workerId, code: String(stop.code || stop.status || 'unconfirmed'), detail: reason.slice(0, 500), unresolved: true } });
       }
-    } catch {}
-    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop, unresolved: !confirmed, outcome: confirmed ? 'stopped' : 'unresolved' };
+    } catch { recorded = false; }
+    // outcome says what the RECORD shows, not only what happened (S02.4 r3).
+    const outcome = !confirmed ? 'unresolved' : recorded ? 'stopped' : 'stopped-unrecorded';
+    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop, unresolved: !confirmed, outcome };
   }
   // v1.2.0 Phase 2 — WORKER_ENV_FILTERED event records what was allowed
   // and denied for this spawn. Denied list is KEYS ONLY — never values —

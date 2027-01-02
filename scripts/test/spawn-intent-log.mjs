@@ -263,6 +263,12 @@ function splitterCases() {
   out = sp.feed('q'.repeat(2100) + ' -----BEGIN PRIV') + sp.feed('ATE KEY-----\n' + PEM_BODY[1] + '\n-----END PRIVATE KEY-----\nafter\n') + sp.end();
   ok('S1h key BEGIN straddling two chunks in a discarded line: body suppressed', !out.includes(PEM_BODY[1]) && out.includes('after'), out.slice(-60));
   sp = mkS();
+  out = sp.feed('x'.repeat(2000) + 'y\nnext\n') + sp.end();
+  ok('S1i complete over-long line in one chunk: discarded whole', !out.includes('xxxx') && out.includes('characters discarded') && out.includes('next'), out.slice(0, 80));
+  sp = mkS();
+  out = sp.feed('p'.repeat(2050) + '-----BEGIN ' + 'A'.repeat(70)) + sp.feed(' PRIVATE KEY-----\n' + PEM_BODY[0] + '\n-----END ' + 'A'.repeat(70) + ' PRIVATE KEY-----\nvisible2\n') + sp.end();
+  ok('S1j long key label straddling chunks in a discarded line: body suppressed', !out.includes(PEM_BODY[0]) && out.includes('visible2'), out.slice(-60));
+  sp = mkS();
   out = sp.feed('z'.repeat(2500) + ' -----BEGIN PRIVATE KEY-----') + sp.feed('\n' + PEM_BODY[0] + '\n-----END PRIVATE KEY-----\nvisible\n') + sp.end();
   ok('S1c key BEGIN inside the discarded part: body still suppressed', !out.includes(PEM_BODY[0]) && out.includes('visible'), out.slice(-80));
   sp = sink.createRedactingSplitter();

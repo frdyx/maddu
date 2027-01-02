@@ -282,6 +282,7 @@ export default async function runtime(argv) {
       // Say only what the record shows (S02.4 r2).
       const note = out.outcome === 'not-launched-unrecorded' ? 'nothing was launched; the spine could not be written'
         : out.outcome === 'unresolved' ? 'launch unconfirmed: processes may still be running (see `maddu worker list`)'
+        : out.outcome === 'stopped-unrecorded' ? 'the process was stopped, but the spine shows only an unconfirmed launch'
         : 'recorded as exited';
       console.log(`  workerId: ${out.workerId}  (${note})`);
       process.exit(4);
