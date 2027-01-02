@@ -48,7 +48,7 @@ import { constants as FS } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { platform, hostname } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
-import { append, EVENT_TYPES } from './spine.mjs';
+import { append, readAll, EVENT_TYPES } from './spine.mjs';
 import { configDir, ensureConfigDir } from './config-dir.mjs';
 
 const WIN = () => platform() === 'win32';
@@ -112,7 +112,9 @@ async function guardAuthDir() {
       throw fault('unsafe-dir', '(directory)', e.code);
     }
     if (st.isSymbolicLink() || !st.isDirectory()) throw fault('unsafe-dir', '(directory)');
-    if (uid != null && (st.uid !== uid || (priv && (st.mode & 0o077) !== 0))) throw fault('unsafe-dir', '(directory)');
+    // auth/ private (no group/other bits); maddu/ at least not writable by
+    // group/others, so nobody else can swap auth/ out after this check.
+    if (uid != null && (st.uid !== uid || (st.mode & (priv ? 0o077 : 0o022)) !== 0)) throw fault('unsafe-dir', '(directory)');
   }
   return authDir();
 }
@@ -224,7 +226,31 @@ function validateDoc(doc, provider) {
     if (!(k.label == null || typeof k.label === 'string') || !(k.tail == null || typeof k.tail === 'string')) throw bad();
     if (!ts(k.addedAt) || !ts(k.updatedAt) || !ts(k.lastUsedAt) || !ts(k.rateLimitedUntil)) throw bad();
   }
-  if (doc.pendingAudit !== undefined && (!Array.isArray(doc.pendingAudit) || doc.pendingAudit.some((p) => !p || typeof p !== 'object' || typeof p.repoRoot !== 'string' || !p.event || typeof p.event.type !== 'string'))) throw bad();
+  const values = doc.keys.map((k) => k.value);
+  const holdsValue = (str) => typeof str === 'string' && values.some((v) => str.includes(v));
+  for (const k of doc.keys) if (!KEY_ID_RE.test(k.id) || holdsValue(k.id)) throw bad();
+  if (doc.pendingAudit !== undefined) {
+    if (!Array.isArray(doc.pendingAudit)) throw bad();
+    for (const p of doc.pendingAudit) if (!validAuditEntry(p) || holdsValue(JSON.stringify(p))) throw bad();
+  }
+}
+
+// A key id is what Máddu generates (key_<hex>) or a legacy id of the same
+// alphabet; never free text.
+const KEY_ID_RE = /^[A-Za-z0-9_.:-]{1,80}$/;
+
+// A queued audit entry is exactly what mutate() writes: one of the four auth
+// event types, a flat data object of short primitives, nothing else.
+const AUDIT_TYPES = () => new Set([EVENT_TYPES.AUTH_KEY_ADDED, EVENT_TYPES.AUTH_KEY_REMOVED, EVENT_TYPES.AUTH_KEY_ROTATED, EVENT_TYPES.AUTH_KEY_RATE_LIMITED]);
+function validAuditEntry(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
+  if (Object.keys(p).some((k) => !['repoRoot', 'auditId', 'event'].includes(k))) return false;
+  if (typeof p.repoRoot !== 'string' || !p.repoRoot || typeof p.auditId !== 'string' || !/^[0-9a-f]{24}$/.test(p.auditId)) return false;
+  const e = p.event;
+  if (!e || typeof e !== 'object' || Object.keys(e).some((k) => !['type', 'actor', 'lane', 'data'].includes(k))) return false;
+  if (!AUDIT_TYPES().has(e.type) || e.lane !== null || !(e.actor == null || (typeof e.actor === 'string' && e.actor.length <= 200))) return false;
+  if (!e.data || typeof e.data !== 'object' || Array.isArray(e.data)) return false;
+  return Object.values(e.data).every((v) => v === null || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 200));
 }
 
 // The exact bytes each read came from, so a write can tell "previous file
@@ -325,12 +351,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // link(), which fails if the lock exists: the lock never exists without its
 // owner, so no "bodyless" reclaim is ever needed. A holder is stolen from only
 // when it is on this host and its pid is proven dead (ESRCH), and only if the
-// lock still carries that exact owner. Residual: two processes stealing the
-// SAME dead lock in the same instant can race between the re-read and unlink.
+// lock still carries that exact owner, under a second exclusive file
+// (`.steal`) so two takeovers never interleave. Residual: a process that dies
+// while holding `.steal` (a few microseconds) leaves it behind; waiters then
+// time out with `locked` and the operator deletes it (docs: Recovery).
 async function withStoreLock(dir, provider, fn) {
   const lockPath = join(dir, `.${provider}.lock`);
   const ownerId = randomBytes(12).toString('hex');
   const tmp = `${lockPath}.${ownerId}.tmp`;
+  const stealPath = `${lockPath}.steal`;
   await writeFile(tmp, JSON.stringify({ ownerId, pid: process.pid, host: hostname(), startedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
   const deadline = Date.now() + ops.lockWaitMs;
   let held = false, lastCode = null;
@@ -342,9 +371,20 @@ async function withStoreLock(dir, provider, fn) {
       }
       const rec = await readJson(lockPath);
       if (rec && rec.host === hostname() && pidAlive(rec.pid) === false) {
-        const cur = await readJson(lockPath);
-        if (cur && cur.ownerId === rec.ownerId) await unlink(lockPath).catch(() => {});
-        continue;
+        // Takeover is serialized by a second exclusive file: only the holder of
+        // `.steal` may remove the dead lock, and it re-reads the lock under it,
+        // so a lock another process just took is never removed.
+        let guarded = false;
+        try { await link(tmp, stealPath); guarded = true; } catch { /* someone else is taking over */ }
+        if (guarded) {
+          try {
+            const cur = await readJson(lockPath);
+            if (cur && cur.ownerId === rec.ownerId) await unlink(lockPath).catch(() => {});
+          } finally {
+            await unlink(stealPath).catch(() => {});
+          }
+          continue;
+        }
       }
       if (Date.now() > deadline) throw fault('locked', provider, lastCode === 'EEXIST' ? null : lastCode);
       await sleep(15);
@@ -371,7 +411,10 @@ async function mutate(repoRoot, provider, fn) {
     const doc = await readStore(provider);
     const hadPending = Array.isArray(doc.pendingAudit) && doc.pendingAudit.length > 0;
     const r = await fn(doc);
-    const fresh = [].concat(r.event || []).map((event) => ({ repoRoot, event }));
+    const fresh = [].concat(r.event || []).map((event) => {
+      const auditId = randomBytes(12).toString('hex');
+      return { repoRoot, auditId, event: { ...event, data: { ...event.data, auditId } } };
+    });
     if (!r.changed && !fresh.length && !hadPending) return r.result;
     const queue = [...(doc.pendingAudit || []), ...fresh];
     if (!queue.length) { // a change with no events (a lastUsedAt refresh): one commit
@@ -383,14 +426,23 @@ async function mutate(repoRoot, provider, fn) {
       doc.pendingAudit = queue;
       await commitStore(provider, doc);
     }
+    // Entries left by an earlier run may already be in the spine (their append
+    // worked, the clearing commit did not): skip those by auditId.
+    let recorded = new Set();
+    if (hadPending && doc.pendingAudit.some((p) => p.repoRoot === repoRoot)) {
+      try { recorded = new Set((await readAll(repoRoot)).map((ev) => ev?.data?.auditId).filter(Boolean)); } catch (e) { auditError = e; }
+    }
     const keep = [];
     for (const p of queue) {
       if (p.repoRoot !== repoRoot || auditError) { keep.push(p); continue; }
+      if (recorded.has(p.auditId)) continue;
       try { await append(repoRoot, p.event); } catch (e) { auditError = e; keep.push(p); }
     }
     if (keep.length !== queue.length) { // something was recorded: clear it
       if (keep.length) doc.pendingAudit = keep; else delete doc.pendingAudit;
-      await commitStore(provider, doc);
+      // The change and its events are already saved and recorded; a failure
+      // here only leaves entries queued, which the next change skips by id.
+      try { await commitStore(provider, doc); } catch (e) { if (!(e instanceof CredentialStoreError)) throw e; }
     }
     return r.result;
   });

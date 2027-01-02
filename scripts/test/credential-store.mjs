@@ -441,6 +441,78 @@ console.log('R review findings');
   ok('R7 a stale lastUsedAt refresh is one commit', commits === 1, String(commits));
 }
 
+// ── S round-2 review findings (Codex on e3c073e) ────────────────────────────
+console.log('S review findings, round 2');
+{
+  // S1 (F5): a key id is never free text and never holds a value.
+  await resetAuth();
+  const f = join(AUTH, 'ids.json');
+  await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'ids', keys: [{ id: V1, value: V1 }] }));
+  ok('S1 an id that is the key value is invalid-schema', (await codeOf(auth.listKeys('ids'))) === 'invalid-schema');
+  await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'ids', keys: [{ id: 'key a b', value: V1 }] }));
+  ok('S1 an id with free text is invalid-schema', (await codeOf(auth.listKeys('ids'))) === 'invalid-schema');
+  await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'ids', keys: [{ id: 'key_0123456789abcdef', value: V1 }] }));
+  ok('S1 a generated-style id still loads', (await codeOf(auth.listKeys('ids'))) === 'resolved');
+}
+{
+  // S2 (new 3): queued audit entries are exactly what mutate() writes.
+  await resetAuth();
+  const f = join(AUTH, 'q.json');
+  const entry = (over = {}, evOver = {}) => ({ repoRoot: root, auditId: 'a'.repeat(24), event: { type: 'AUTH_KEY_REMOVED', actor: null, lane: null, data: { provider: 'q', keyId: 'key_1' }, ...evOver }, ...over });
+  const put = (p) => writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'q', keys: [{ id: 'key_1', value: V1 }], pendingAudit: [p] }));
+  await put(entry());
+  ok('S2 a well-formed queued entry loads', (await codeOf(auth.listKeys('q'))) === 'resolved');
+  await put(entry({}, { actor: V1 }));
+  ok('S2 a queued entry carrying a key value is invalid-schema', (await codeOf(auth.listKeys('q'))) === 'invalid-schema');
+  await put(entry({}, { type: 'SLICE_STOP' }));
+  ok('S2 a queued entry of another event type is invalid-schema', (await codeOf(auth.listKeys('q'))) === 'invalid-schema');
+  await put(entry({ extra: 1 }));
+  ok('S2 a queued entry with extra fields is invalid-schema', (await codeOf(auth.listKeys('q'))) === 'invalid-schema');
+  await put(entry({}, { data: { nested: { a: 1 } } }));
+  ok('S2 a queued entry with nested data is invalid-schema', (await codeOf(auth.listKeys('q'))) === 'invalid-schema');
+}
+{
+  // S3 (new 2): the clearing commit failing is not a write failure, and the
+  // recorded event is never appended twice.
+  await resetAuth();
+  const r3 = await makeRoot();
+  const { rename } = await import('node:fs/promises');
+  let n = 0;
+  const restore = setOps({ rename: async (a, b) => { if (++n === 2) throw Object.assign(new Error('synthetic'), { code: 'EIO' }); return rename(a, b); } });
+  const e = await errOf(auth.addKey(r3, { provider: 'dup', value: V1 }));
+  restore();
+  ok('S3 the clearing commit failed: the add still succeeds', e === null, e?.code);
+  ok('S3 ... the entry stays queued', (JSON.parse(await readFile(join(AUTH, 'dup.json'), 'utf8')).pendingAudit || []).length === 1);
+  await auth.addKey(r3, { provider: 'dup', value: V2 });
+  const added = (await events(r3)).filter((x) => x.type === 'AUTH_KEY_ADDED').map((x) => x.data.tail);
+  ok('S3 the next change does not append the recorded event again', JSON.stringify(added) === JSON.stringify([V1.slice(-4), V2.slice(-4)]), JSON.stringify(added));
+  ok('S3 ... and the queue is empty afterwards', JSON.parse(await readFile(join(AUTH, 'dup.json'), 'utf8')).pendingAudit === undefined);
+  ok('S3 every auth event carries its auditId', (await events(r3)).filter((x) => x.type === 'AUTH_KEY_ADDED').every((x) => /^[0-9a-f]{24}$/.test(x.data.auditId || '')));
+}
+{
+  // S4 (new 1): a dead lock is taken over only under the .steal guard.
+  const { hostname } = await import('node:os');
+  await resetAuth();
+  const lock = join(AUTH, '.st.lock');
+  const dead = await new Promise((res) => { const p = spawn(process.execPath, ['-e', '0'], { windowsHide: true }); p.on('close', () => res(p.pid)); });
+  await writeFile(lock, JSON.stringify({ ownerId: 'dead', pid: dead, host: hostname() }));
+  await writeFile(lock + '.steal', 'x');
+  const restore = setOps({ lockWaitMs: 400 });
+  ok('S4 while another takeover holds .steal, the dead lock is left alone', (await codeOf(auth.addKey(root, { provider: 'st', value: V1 }))) === 'locked' && JSON.parse(await readFile(lock, 'utf8')).ownerId === 'dead');
+  await rm(lock + '.steal', { force: true });
+  ok('S4 with the guard free, the dead lock is taken over', (await codeOf(auth.addKey(root, { provider: 'st', value: V1 }))) === 'resolved');
+  ok('S4 no .steal or lock is left behind', (await bytes(lock + '.steal')) === null && (await bytes(lock)) === null);
+  restore();
+}
+if (process.platform === 'win32') skip('S5 [posix] maddu/ writable by group/others is unsafe-dir', 'POSIX modes do not apply on Windows');
+else {
+  const { chmod } = await import('node:fs/promises');
+  await resetAuth(); await auth.listProviders();
+  await chmod(join(CFG, 'maddu'), 0o777);
+  ok('S5 [posix] maddu/ writable by group/others is unsafe-dir', (await codeOf(auth.listProviders())) === 'unsafe-dir');
+  await chmod(join(CFG, 'maddu'), 0o700);
+}
+
 await rm(CFG, { recursive: true, force: true }).catch(() => {});
 await rm(root, { recursive: true, force: true }).catch(() => {});
 console.log(`credential-store: ${pass} passed, ${fail} failed${notRun ? `, ${notRun} not run` : ''}`);
