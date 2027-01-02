@@ -40,6 +40,7 @@ import { chmod, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
+import { resolveCommandEnvSync, defaultCommandEnv } from './worker-env.mjs';
 import { promisify } from 'node:util';
 import { redactLeaves, redactText } from './secret-scan.mjs';
 
@@ -227,7 +228,11 @@ async function readReplayConfig(cloneDir, sha) {
 // settled}. `settled:false` means the kill deadline expired with the child
 // not proven dead — recorded honestly; cleanup will then likely fail and the
 // caller's fail-closed path takes over.
-export function runDeclared(command, { cwd, timeoutMs, json = false } = {}) {
+// S02.2: `env` is the contained command environment built by the caller from
+// the REAL root's policy (runReplay); the clone's own files never choose it.
+// Without one, the shipped default allowlist is used, never process.env.
+export function runDeclared(command, { cwd, timeoutMs, json = false, env = null } = {}) {
+  const childEnv = env || defaultCommandEnv(process.env);
   return new Promise((resolvePromise) => {
     const timers = [];
     let done = false;
@@ -256,7 +261,7 @@ export function runDeclared(command, { cwd, timeoutMs, json = false } = {}) {
       child = spawn(command, {
         cwd,
         shell: true,
-        env: process.env,
+        env: childEnv,
         // --json reserves OUR stdout for exactly one JSON document: both
         // child streams are forwarded to stderr instead (still live, still
         // uncaptured — nothing ever lands in an event).
@@ -350,13 +355,21 @@ export async function runReplay({ workRoot, stateRoot, sha, spine, actor = null,
   }
 
   const timeoutMs = replayTimeoutMs();
+  // Policy from the real checkout's STATE root (trusted; where `trust
+  // env-allow` writes), never the clone, under the `@replay` pseudo-lane.
+  let env;
+  try {
+    const res = resolveCommandEnvSync(stateRoot || workRoot, process.env, '@replay');
+    if (res.degraded) process.stderr.write(`maddu: ${res.degraded}\n`);
+    env = res.env;
+  } catch { env = defaultCommandEnv(process.env); }
   const t0 = Date.now();
   let installRes = null;
   let verifyRes = null;
-  if (cfg.install) installRes = await runDeclared(cfg.install, { cwd: dir, timeoutMs, json });
+  if (cfg.install) installRes = await runDeclared(cfg.install, { cwd: dir, timeoutMs, json, env });
   const installOk = !cfg.install
     || (installRes.settled && !installRes.timedOut && !installRes.spawnError && installRes.exit === 0);
-  if (installOk) verifyRes = await runDeclared(cfg.verify, { cwd: dir, timeoutMs, json });
+  if (installOk) verifyRes = await runDeclared(cfg.verify, { cwd: dir, timeoutMs, json, env });
   const durationMs = Date.now() - t0;
 
   // Cleanup BEFORE the receipt — clone_deleted must be a fact, not a hope.

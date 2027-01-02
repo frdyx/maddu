@@ -17,10 +17,10 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { pathsFor } from './paths.mjs';
 import { append, EVENT_TYPES, genWorkerId, normalizeParentId, isRefId } from './spine.mjs';
-import { readWorkerEnvConfig, filterEnvForWorker } from './worker-env.mjs';
+import { resolveWorkerEnv } from './worker-env.mjs';
 import { redactSpawn, redactLeaves } from './secret-scan.mjs';
 import { isValidAuthority } from './pricing.mjs';
-import { captureProc } from './process-tree.mjs';
+import { captureProc, stopTreeBounded } from './process-tree.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -40,6 +40,10 @@ const BUILTIN_WRAPPERS = {
   // zero special-case code in the spawn path.
   'hermes':   join(__dirname, 'runtimes', 'hermes-wrapper.mjs'),
 };
+
+// S02.4 — the redacting log writer every spawned worker's output goes through.
+const LOG_SINK_PATH = join(dirname(fileURLToPath(import.meta.url)), 'log-sink.mjs');
+const SINK_READY_MS = 10000;
 
 function wrapperPathFor(descriptor) {
   if (!descriptor) return null;
@@ -433,6 +437,99 @@ export async function resolveCommandPathDetailed(command, env = process.env) {
   return { path: null, inconclusive: sawError };
 }
 
+// S02.3 — how a worker binary starts on Windows WITHOUT a shell parsing its
+// arguments. Until S02.3 the direct-binary path used `shell: true`, so Node
+// joined binary + args into one raw cmd.exe line: an argument from
+// POST /bridge/runtimes/<name>/spawn such as `x&calc` ran a second command,
+// `%VAR%` expanded, and spaced values split.
+//   .exe/.com  → spawned directly; libuv quotes each argument.
+//   .cmd/.bat  → cmd.exe /d /s /c "<every part quoted>" under
+//                windowsVerbatimArguments (same scheme as probeRuntime).
+//                Inside quotes & | < > ^ ( ) are literal. What cannot be
+//                represented is refused, never interpolated: a double quote,
+//                % (expands even quoted), ! (delayed expansion), line breaks
+//                and NUL. Trailing backslashes are doubled so the program the
+//                shim runs (MSVCRT argv rules) does not read \" as a quote.
+//   anything else (.ps1, no extension, not found) → refused before launch.
+//
+// Resolution happens as the CHILD would see it (S02.3 r1): against the
+// worker's cwd (a relative binary or PATH entry means the worker's folder,
+// not the bridge's) and the child's filtered env only; cmd.exe is the child
+// env's ComSpec or the fixed System32 copy, never the parent's ComSpec.
+// Command lines that Windows cannot carry (cmd.exe 8191, CreateProcess
+// 32767) are refused here, so the refusal is recorded, rather than failing
+// inside a detached spawn where the error would be lost.
+const BATCH_UNSAFE = /["%!\r\n\0]/;
+export const CMD_LINE_MAX = 8191;
+export const PROCESS_LINE_MAX = 32767;
+function batchQuote(p) { return `"${p.replace(/(\\+)$/, '$1$1')}"`; }
+function envGet(env, name) {
+  const want = name.toUpperCase();
+  for (const k of Object.keys(env || {})) if (k.toUpperCase() === want && typeof env[k] === 'string') return env[k];
+  return undefined;
+}
+// Exact length of one argv entry as libuv serializes it (quote_cmd_arg):
+// untouched when it needs no quotes; wrapped when it has no quote or
+// backslash; otherwise quoted with backslashes doubled before a quote or the
+// closing quote, and each quote escaped.
+function libuvArgLength(p) {
+  if (p === '') return 2;
+  if (!/[ \t"]/.test(p)) return p.length;
+  if (!/["\\]/.test(p)) return p.length + 2;
+  let n = 2, slashes = 0;
+  for (const ch of p) {
+    if (ch === '\\') { slashes++; continue; }
+    if (ch === '"') n += slashes * 2 + 2; else n += slashes + ch.length;
+    slashes = 0;
+  }
+  return n + slashes * 2;
+}
+// Room left on cmd.exe's 8191-character line for the shim's own text
+// (interpreter and script paths) once %* is expanded into it. Best-effort:
+// a shim with a longer prefix can still exceed the limit, and cmd then exits
+// non-zero ("The command line is too long"). In wait mode that is the reported exit
+// code; a detached launch records no exit at all, as for any detached failure.
+export const SHIM_EXPANSION_RESERVE = 1024;
+export async function planWindowsLaunch(binary, args = [], env = process.env, cwd = process.cwd()) {
+  const bin = String(binary || '');
+  const base = cwd || process.cwd();
+  const rawPath = envGet(env, 'PATH');
+  const anchoredPath = typeof rawPath === 'string'
+    ? rawPath.split(delimiter).map((d) => (d === '' || !isAbsolute(d) ? resolvePath(base, d || '.') : d)).join(delimiter)
+    : rawPath;
+  const lookupEnv = { PATHEXT: envGet(env, 'PATHEXT'), PATH: anchoredPath };
+  const target = (bin.includes('/') || bin.includes('\\')) && !isAbsolute(bin) ? resolvePath(base, bin) : bin;
+  const det = await resolveCommandPathDetailed(target, lookupEnv);
+  if (!det.path) {
+    return { error: det.inconclusive
+      ? `cannot resolve runtime binary '${binary}': the PATH search was inconclusive`
+      : `runtime binary '${binary}' not found on PATH` };
+  }
+  const ext = extname(det.path).toLowerCase();
+  if (ext === '.exe' || ext === '.com') {
+    const parts = [det.path, ...args].map(String);
+    const cost = parts.reduce((n, p) => n + libuvArgLength(p), 0) + parts.length - 1;
+    if (cost >= PROCESS_LINE_MAX) return { error: `refused: the command line would be ${cost} characters; Windows allows ${PROCESS_LINE_MAX - 1}` };
+    return { command: det.path, args: [...args], verbatim: false };
+  }
+  if (ext === '.cmd' || ext === '.bat') {
+    const parts = [det.path, ...args].map(String);
+    const bad = parts.findIndex((p) => BATCH_UNSAFE.test(p));
+    if (bad >= 0) {
+      return { error: `refused: ${bad === 0 ? 'the binary path' : `argument ${bad}`} contains a character a batch shim cannot pass safely (a double quote, %, !, or a line break)` };
+    }
+    // Child env only (S02.3 r2): its ComSpec, else its SystemRoot, else the
+    // default Windows location. Never the parent's variables.
+    const comspec = envGet(env, 'ComSpec')
+      || join(envGet(env, 'SystemRoot') || 'C:\\Windows', 'System32', 'cmd.exe');
+    const tail = `"${parts.map(batchQuote).join(' ')}"`;
+    const len = `${comspec} /d /s /c ${tail}`.length;
+    if (len > CMD_LINE_MAX - SHIM_EXPANSION_RESERVE) return { error: `refused: the batch command line would be ${len} characters; cmd.exe allows ${CMD_LINE_MAX}, less ${SHIM_EXPANSION_RESERVE} kept for the shim's own text` };
+    return { command: comspec, args: ['/d', '/s', '/c', tail], verbatim: true };
+  }
+  return { error: `refused: runtime binary ${det.path} has extension '${ext || '(none)'}'; only .exe, .com, .cmd and .bat start without a shell` };
+}
+
 export async function resolveCommandPath(command, env = process.env) {
   return (await resolveCommandPathDetailed(command, env)).path;
 }
@@ -691,21 +788,22 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   await ensureDir(logsDir(repoRoot));
   const workerId = genWorkerId();
   const logPath = join(logsDir(repoRoot), `${workerId}.log`);
-  const logFh = await open(logPath, 'a');
+  // The log file exists from the start; only the log sink writes to it (S02.4).
+  try { await (await open(logPath, 'a')).close(); } catch {}
   const args = [...(r.args || []), ...(opts.extraArgs || [])];
+  // Test seam (S02.4 fault injection); production always uses spine.append.
+  const record = opts.deps?.append || append;
   const cwd = opts.cwd || r.spawn?.cwd || process.cwd();
   // v1.2.0 Phase 2 — worker env allowlist. Filter `process.env` BEFORE
   // injecting MADDU_* bookkeeping vars. Default-deny known secret-keyed
   // vars (AWS_*, OPENAI_*, ANTHROPIC_API_KEY, GITHUB_TOKEN, etc.); allow
   // a known-safe baseline (PATH, HOME, USER, LANG, NODE_*, MADDU_*).
   // Operator can extend per-lane via `maddu trust env-allow`.
-  let envFilter;
-  try {
-    const envCfg = await readWorkerEnvConfig(repoRoot);
-    envFilter = filterEnvForWorker(process.env, envCfg, opts.lane || null);
-  } catch {
-    envFilter = { env: { ...process.env }, allowed: Object.keys(process.env), denied: [] };
-  }
+  // S02.1: never the raw parent env. resolveWorkerEnv degrades a bad config
+  // to the shipped default allowlist and throws only if even that fails, in
+  // which case the launch is refused here, before anything is spawned.
+  const envFilter = await resolveWorkerEnv(repoRoot, process.env, opts.lane || null);
+  if (envFilter.degraded) process.stderr.write(`maddu: ${envFilter.degraded}\n`);
   const env = {
     ...envFilter.env,
     MADDU_WORKER_ID: workerId,
@@ -780,32 +878,74 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   // The wrapper tees stdout transparently to the same log fd while
   // parsing token-usage frames out of the provider stream.
   const wrapperPath = wrapperPathFor(r);
-  const spawnBinary = wrapperPath ? process.execPath : r.binary;
-  const spawnArgs = wrapperPath ? [wrapperPath, r.binary, ...args] : args;
+  let launch = wrapperPath
+    ? { command: process.execPath, args: [wrapperPath, r.binary, ...args], verbatim: false }
+    : { command: r.binary, args, verbatim: false };
   // v1.5.0 — wait mode. Synchronous drivers (the coordinator, a team
   // fan-out) need to spawn a worker and await its exit to use the exit code
   // as the phase/lane result. In that mode we do NOT detach/unref, and we
   // emit a real WORKER_EXITED on completion (not just on spawn error). The
   // default (fire-and-forget, detached) path is unchanged.
   const waitForExit = !!opts.wait;
-  // Windows: runtime binaries are usually .cmd/.ps1 shims (claude, codex, npm),
-  // which Node's spawn can't exec without a shell. Use shell:true on win32 for
-  // the DIRECT binary path — but NOT when a wrapper is used, since that path is
-  // `node <wrapper-script>` (node is a real exe) and the wrapper/cwd paths often
-  // contain spaces that shell-quoting would mangle. Mirrors the npm-family
-  // shell:true fix (v1.1.1) for the worker-spawn path.
-  const useShell = process.platform === 'win32' && !wrapperPath;
+  // Windows: runtime binaries are usually .cmd shims (claude, codex, npm),
+  // which Node can't exec directly. They are launched through cmd.exe with
+  // every part quoted, never with `shell: true` (S02.3): see
+  // planWindowsLaunch. The wrapper path is `node <wrapper-script>`, a real exe.
+  if (process.platform === 'win32' && !wrapperPath) launch = await planWindowsLaunch(r.binary, args, env, cwd);
   // v1.5.0 — SECURE task delivery: an agent-supplied task is piped to the
   // worker's STDIN, never placed in argv. This is the injection-safe channel
   // (a task with shell metacharacters can't escape into the command line under
   // shell:true). `claude -p` / `codex exec` read the prompt from stdin. The task
   // is also in env MADDU_TASK. Callers pass `opts.task`, not an argv arg.
   const taskStdin = (typeof opts.task === 'string' && opts.task.length > 0) ? opts.task : null;
-  let exitPromise = null;
+  // Scrub command/args before persisting — no-op on clean text (r.binary +
+  // runtime flags), redacts a secret-shaped value a caller slipped into
+  // extraArgs. The prompt itself rides via stdin and is never logged.
+  const spawnRec = redactSpawn({ command: r.binary, args });
+  // S02.4 — the launch is on the spine BEFORE it happens. If the intent
+  // cannot be written, nothing is launched: a worker the spine never heard of
+  // is exactly what this prevents. It shares its id with the WORKER_SPAWNED
+  // below; an intent with no WORKER_SPAWNED reads as 'unconfirmed'.
   try {
+    await record(repoRoot, {
+      type: EVENT_TYPES.WORKER_SPAWN_INTENT,
+      actor: effectiveSession,
+      lane: opts.lane || null,
+      data: { id: workerId, runtime: name, command: spawnRec.command, args: spawnRec.args, log: logPath, sessionId: effectiveSession, stage: opts.stage || null, wrapper: wrapperPath ? (r.wrapper || 'custom') : null }
+    });
+  } catch (err) {
+    return { workerId, pid: null, log: logPath, error: `launch refused: the launch intent could not be recorded (${err.message})`, exitCode: -1, outcome: 'not-launched-unrecorded' };
+  }
+  let exitPromise = null;
+  let sink = null, sinkDone = null;
+  try {
+    if (launch.error) throw new Error(launch.error);
+    // S02.4 — the worker's stdout AND stderr go to a log sink, the only writer
+    // of the log file, which redacts before anything reaches disk. It runs
+    // detached alongside a fire-and-forget worker and ends when every writer
+    // has closed the pipe. If it cannot start, the worker is not launched.
+    sink = spawn(process.execPath, [opts.deps?.sinkPath || LOG_SINK_PATH, logPath], {
+      stdio: ['pipe', 'pipe', 'ignore'], detached: !waitForExit, windowsHide: true
+    });
+    sinkDone = new Promise((resolve) => { sink.on('exit', resolve); sink.on('error', resolve); });
+    // Ready means the sink has the log file open (S02.4 r1): a process id
+    // alone is not readiness. No "ready" within the bound → no launch.
+    const ready = await new Promise((resolve) => {
+      let got = '';
+      const t = setTimeout(() => resolve(false), SINK_READY_MS);
+      sink.stdout.on('data', (d) => { got += d; if (got.includes('ready\n')) { clearTimeout(t); resolve(true); } });
+      sink.on('exit', () => { clearTimeout(t); resolve(false); });
+      sink.on('error', () => { clearTimeout(t); resolve(false); });
+    });
+    try { sink.stdout.destroy(); } catch {}
+    if (!ready || !sink.stdin) {
+      try { sink.kill(); } catch {}
+      throw new Error('the log sink did not become ready (could it open the log file?); the worker was not launched');
+    }
     const launchFrom = Date.now();
-    child = spawn(spawnBinary, spawnArgs, {
-      cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', logFh.fd, logFh.fd], detached: !waitForExit, shell: useShell
+    child = spawn(launch.command, launch.args, {
+      cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', sink.stdin, sink.stdin], detached: !waitForExit,
+      shell: false, windowsVerbatimArguments: launch.verbatim, windowsHide: true
     });
     pid = child.pid;
     // Launch record, so a later `worker kill` can prove the pid is still ours.
@@ -831,23 +971,55 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   } catch (err) {
     error = err.message;
   } finally {
-    try { await logFh.close(); } catch {}
+    // The worker holds its own copy of the pipe; drop ours so the sink sees
+    // end of stream when the worker (and its descendants) are done. With no
+    // worker, this ends the sink at once.
+    if (sink) { try { sink.stdin.destroy(); } catch {} if (!waitForExit) sink.unref(); }
   }
 
-  // Either way, record the spawn intent in the spine. For autoRegister
-  // descriptors the actor and sessionId are the freshly-minted child
-  // session id (not the caller's) — that's how the cockpit reads the
-  // fan-out as a tree instead of a flat list keyed by parent.
-  // Scrub command/args before persisting — no-op on clean text (r.binary +
-  // runtime flags), redacts a secret-shaped value a caller slipped into
-  // extraArgs. The prompt itself rides via stdin and is never logged.
-  const spawnRec = redactSpawn({ command: r.binary, args });
-  await append(repoRoot, {
-    type: EVENT_TYPES.WORKER_SPAWNED,
-    actor: effectiveSession,
-    lane: opts.lane || null,
-    data: { id: workerId, command: spawnRec.command, args: spawnRec.args, pid, runtime: name, log: logPath, sessionId: effectiveSession, wrapper: wrapperPath ? (r.wrapper || 'custom') : null, modelHint: resolvedHint || null, stage: opts.stage || null, error, proc }
-  });
+  // Record the outcome in the spine. For autoRegister descriptors the actor
+  // and sessionId are the freshly-minted child session id (not the caller's)
+  // — that's how the cockpit reads the fan-out as a tree instead of a flat
+  // list keyed by parent.
+  try {
+    await record(repoRoot, {
+      type: EVENT_TYPES.WORKER_SPAWNED,
+      actor: effectiveSession,
+      lane: opts.lane || null,
+      data: { id: workerId, command: spawnRec.command, args: spawnRec.args, pid, runtime: name, log: logPath, sessionId: effectiveSession, wrapper: wrapperPath ? (r.wrapper || 'custom') : null, modelHint: resolvedHint || null, stage: opts.stage || null, error, proc }
+    });
+  } catch (err) {
+    // S02.4 — launched, but the spine does not know it. A live unrecorded
+    // worker is what intent-first exists to prevent, so stop it, then record
+    // why (best-effort: the spine may still be failing).
+    // Only a confirmed tree stop is recorded as an exit (S02.4 r1). Anything
+    // else stays unresolved on the record (WORKER_KILL_FAILED, unresolved):
+    // the worker reads as 'unconfirmed' with processes possibly left, never
+    // as exited.
+    let stop = null;
+    if (pid) {
+      try { stop = await stopTreeBounded(pid, proc, opts.deps?.stopTree ? { stop: opts.deps.stopTree } : undefined); } catch (e) { stop = { status: 'refused', code: 'stop-threw', detail: e.message }; }
+      // Last resort on the root only, through our own handle; not a claim.
+      if (stop.status !== 'stopped') { try { child.kill('SIGKILL'); } catch {} }
+    }
+    const confirmed = !pid || stop.status === 'stopped';
+    const how = !pid ? 'no process had started'
+      : stop.status === 'stopped' ? 'the process tree was stopped'
+      : stop.status === 'ended' ? 'the process had already exited; its descendants were not confirmed stopped'
+      : `the process was NOT confirmed stopped (${stop.status}${stop.code ? ` ${stop.code}` : ''})`;
+    const reason = `launched, but the spawn record was not written (${err.message}); ${how}`;
+    let recorded = true;
+    try {
+      if (confirmed) {
+        await record(repoRoot, { type: EVENT_TYPES.WORKER_EXITED, actor: null, lane: null, data: { id: workerId, exitCode: -1, reason, runtime: name, sessionId: effectiveSession } });
+      } else {
+        await record(repoRoot, { type: EVENT_TYPES.WORKER_KILL_FAILED, actor: null, lane: null, data: { id: workerId, code: String(stop.code || stop.status || 'unconfirmed'), detail: reason.slice(0, 500), unresolved: true } });
+      }
+    } catch { recorded = false; }
+    // outcome says what the RECORD shows, not only what happened (S02.4 r3).
+    const outcome = !confirmed ? 'unresolved' : recorded ? 'stopped' : 'stopped-unrecorded';
+    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop, unresolved: !confirmed, outcome };
+  }
   // v1.2.0 Phase 2 — WORKER_ENV_FILTERED event records what was allowed
   // and denied for this spawn. Denied list is KEYS ONLY — never values —
   // per the hard constraint on secret logging.
@@ -880,7 +1052,9 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   // so callers can branch on success/failure.
   if (waitForExit && child && exitPromise) {
     const exitCode = await exitPromise;
-    await append(repoRoot, {
+    // Let the sink finish writing the log before reporting (bounded).
+    if (sinkDone) await Promise.race([sinkDone, new Promise((r) => setTimeout(r, 5000).unref())]);
+    await record(repoRoot, {
       type: EVENT_TYPES.WORKER_EXITED,
       actor: effectiveSession, lane: opts.lane || null,
       data: { id: workerId, exitCode, runtime: name, sessionId: effectiveSession }

@@ -365,6 +365,27 @@ export async function project(repoRoot) {
         t.completedBy = ev.actor || null;
         break;
       }
+      case 'WORKER_SPAWN_INTENT':
+        // S02.4: the launch is on record before it happens. Until its
+        // WORKER_SPAWNED arrives the worker is 'unconfirmed' — never counted
+        // as running (no pid is known) and never as finished.
+        if (!workers.has(ev.data.id)) {
+          workers.set(ev.data.id, {
+            id: ev.data.id,
+            sessionId: ev.actor || ev.data.sessionId || null,
+            lane: ev.lane || null,
+            command: ev.data.command || null,
+            args: ev.data.args || [],
+            pid: null,
+            proc: null,
+            startedAt: ev.ts,
+            lastHeartbeat: null,
+            status: 'unconfirmed',
+            exitCode: null,
+            exitedAt: null
+          });
+        }
+        break;
       case 'WORKER_SPAWNED':
         workers.set(ev.data.id, {
           id: ev.data.id,

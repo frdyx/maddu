@@ -15,6 +15,7 @@
 
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { resolveCommandEnvSync, defaultCommandEnv } from './worker-env.mjs';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { pathsFor } from './paths.mjs';
 
@@ -29,7 +30,12 @@ export function evalCondition(cond, repoRoot, runVerify) {
   if (!cond.verify) return { ...cond, state: 'unverifiable' };
   if (!runVerify) return { ...cond, state: 'skipped' };
   try {
-    const r = spawnSync(cond.verify, { shell: true, cwd: repoRoot, timeout: VERIFY_TIMEOUT_MS, stdio: 'ignore' });
+    // S02.2: contained command env (`@goal-verify` pseudo-lane, Máddu identity
+    // and location removed), never the raw parent env. Known gap, held: this
+    // sync path's timeout still stops only the shell, not its descendants.
+    let env;
+    try { env = resolveCommandEnvSync(repoRoot, process.env, '@goal-verify').env; } catch { env = defaultCommandEnv(process.env); }
+    const r = spawnSync(cond.verify, { shell: true, cwd: repoRoot, env, timeout: VERIFY_TIMEOUT_MS, stdio: 'ignore' });
     if (r.error || r.status == null) return { ...cond, state: 'pending', note: r.error ? r.error.message : 'no exit code' };
     return { ...cond, state: r.status === 0 ? 'met' : 'pending', exitCode: r.status };
   } catch (e) {

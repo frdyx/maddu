@@ -281,3 +281,25 @@ export async function stopTree(pid, proc, opts = {}) {
     };
   }
 }
+
+// ── bounded stop for a timed-out child (S02.1/S02.2) ─────────────────────────
+// Used by the reviewer and declared-command timeouts. Retries ONLY when nothing
+// was signalled (listing refused, or stopTree threw): a 'failed' result means
+// signals already went out, and a second call would see the root gone and
+// report 'ended', erasing the unresolved outcome. Returns the stopTree result
+// plus `attempts` and `coverage:'parent-links'`: 'stopped' means every
+// descendant found by following parent links (and the group, where one was
+// recorded) is gone; a process reparented away before the stop is outside it.
+export async function stopTreeBounded(pid, proc, { stop = stopTree, retries = 3, retryMs = 500 } = {}) {
+  let r = { status: 'failed', detail: 'not attempted' };
+  let attempts = 0;
+  while (attempts < retries) {
+    if (attempts) await new Promise((res) => setTimeout(res, retryMs));
+    attempts++;
+    try { r = await stop(pid, proc); } catch (e) { r = { status: 'failed', detail: e.message, thrown: true }; }
+    const retryable = r.thrown === true || (r.status === 'refused' && r.code === 'cannot-list-processes');
+    if (!retryable) break;
+  }
+  const { thrown, ...rest } = r;
+  return { ...rest, attempts, coverage: 'parent-links', ...(rest.detail ? { detail: String(rest.detail).slice(0, 300) } : {}) };
+}

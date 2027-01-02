@@ -1,6 +1,6 @@
 {
-  "version": "1.25.0",
-  "fingerprint": "b2614187",
+  "version": "1.26.0",
+  "fingerprint": "9e3a0e7c",
   "shape": {
     "envelope": {
       "actor": "string|null",
@@ -1845,6 +1845,19 @@
           "modelHint": "string|null",
           "pid": "number|null",
           "proc": "object|null?",
+          "runtime": "string",
+          "sessionId": "string|null",
+          "stage": "string|null",
+          "wrapper": "string|null"
+        }
+      },
+      "WORKER_SPAWN_INTENT": {
+        "frozen": false,
+        "data": {
+          "args": "array",
+          "command": "string|null",
+          "id": "string",
+          "log": "string",
           "runtime": "string",
           "sessionId": "string|null",
           "stage": "string|null",

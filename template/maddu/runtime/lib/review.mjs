@@ -10,6 +10,8 @@ import { spawn } from 'node:child_process';
 import { append, EVENT_TYPES } from './spine.mjs';
 import { readRuntime } from './runtimes.mjs';
 import { redactText } from './secret-scan.mjs';
+import { resolveWorkerEnv } from './worker-env.mjs';
+import { captureProc, stopTree, stopTreeBounded } from './process-tree.mjs';
 
 const VALID_VERDICTS = new Set(['CLEAN', 'P1', 'P2', 'P3', 'INFO']);
 
@@ -118,15 +120,56 @@ async function readReviewPolicy(repoRoot) {
   }
 }
 
-function spawnReviewer(binary, args, env, timeoutMs) {
+// S02.1: the reviewer gets the same filtered environment as a worker (never
+// the raw parent env), and a timeout stops the reviewer's whole process tree
+// through process-tree.stopTree, which checks identity before signalling.
+//
+// The reviewer is NOT detached: it stays in Maddu's own process group, as it
+// always has, so the terminal's Ctrl-C / hangup and the parent's exit reach it
+// with no handlers of ours (review round 2: detaching it made every one of those
+// a handler race). stopTree follows parent links, so descendants are found
+// without a group; a descendant that reparents itself before the stop is not
+// (the documented limit of process-tree.mjs).
+//
+// A stop that could not list processes is retried a bounded number of times
+// BEFORE the reviewer is killed, because killing it first would orphan its
+// descendants and lose the parent links that identify them. 'stopped' means
+// every descendant found by following parent links is gone (coverage:
+// 'parent-links'); a grandchild reparented away before the stop is outside it.
+// What the stop
+// achieved is returned as `stop` and lands in SLICE_REVIEWED evidence; the
+// verdict on timeout stays INFO (advisory, unchanged).
+// The retry rule lives in process-tree.stopTreeBounded (shared with declared
+// command checks): retry only when nothing was signalled.
+const STOP_RETRY_MS = 500;
+
+// `deps.stopTree` is a test seam only (the refusal path cannot be provoked on
+// demand); production callers never pass it.
+export async function spawnReviewer(repoRoot, binary, args, env, timeoutMs, deps = {}) {
+  const stopTreeFn = deps.stopTree || stopTree;
+  const retryMs = Number.isFinite(deps.retryMs) ? deps.retryMs : STOP_RETRY_MS;
+  const filtered = await resolveWorkerEnv(repoRoot, process.env, null);
+  if (filtered.degraded) process.stderr.write(`maddu: ${filtered.degraded}\n`);
   return new Promise((resolve) => {
-    const proc = spawn(binary, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '', err = '';
+    const from = Date.now();
+    const proc = spawn(binary, args, { env: { ...filtered.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const rec = captureProc(proc.pid, { from, to: Date.now(), group: false });
+    let out = '', err = '', settled = false, timingOut = false;
+    const done = (r) => { if (!settled) { settled = true; resolve(r); } };
     proc.stdout.on('data', (b) => { out += b.toString('utf8'); });
     proc.stderr.on('data', (b) => { err += b.toString('utf8'); });
-    const t = setTimeout(() => { try { proc.kill('SIGTERM'); } catch {} resolve({ code: null, out, err, timedOut: true }); }, timeoutMs);
-    proc.on('exit', (code) => { clearTimeout(t); resolve({ code, out, err, timedOut: false }); });
-    proc.on('error', (e) => { clearTimeout(t); resolve({ code: -1, out, err: err + String(e), timedOut: false }); });
+    const t = setTimeout(async () => {
+      timingOut = true; // an exit caused by our own stop is still a timeout
+      const stop = await stopTreeBounded(proc.pid, rec, { stop: stopTreeFn, retryMs });
+      // Still not stopped: kill the reviewer itself through its ChildProcess
+      // handle. Node signals only a child it has not yet seen exit, so this
+      // cannot reach a reused pid. Descendants may have survived, and the
+      // recorded status says so.
+      if (stop.status !== 'stopped' && stop.status !== 'ended') { try { proc.kill('SIGKILL'); } catch {} }
+      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, attempts: stop.attempts, coverage: stop.coverage, ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
+    }, timeoutMs);
+    proc.on('exit', (code) => { clearTimeout(t); if (!timingOut) done({ code, out, err, timedOut: false }); });
+    proc.on('error', (e) => { clearTimeout(t); if (!timingOut) done({ code: -1, out, err: err + String(e), timedOut: false }); });
   });
 }
 
@@ -148,7 +191,7 @@ export async function runSliceReview(repoRoot, { sliceEventId, reviewer = null, 
   const args = (desc.args || []).map((a) =>
     String(a).replace('${SLICE_EVENT_ID}', sliceEventId).replace('${REPO_ROOT}', repoRoot));
   const env = { MADDU_SLICE_EVENT_ID: sliceEventId, MADDU_REPO_ROOT: repoRoot };
-  const result = await spawnReviewer(desc.binary || 'node', args, env, timeoutMs);
+  const result = await spawnReviewer(repoRoot, desc.binary || 'node', args, env, timeoutMs);
 
   const parsed = (result.timedOut || result.code !== 0)
     ? { verdict: 'INFO', findings: [], body: result.timedOut ? `# Reviewer timeout after ${timeoutMs}ms` : `# Reviewer exited ${result.code}\n\n${result.err}` }
@@ -165,7 +208,7 @@ export async function runSliceReview(repoRoot, { sliceEventId, reviewer = null, 
     data: {
       sliceEventId, verdict: parsed.verdict, findingsCount: parsed.findings.length,
       reviewerRuntime: reviewerName, reviewPath,
-      ...(result.timedOut || result.code !== 0 ? { evidence: { error: result.err || `exit ${result.code}` } } : {}),
+      ...(result.timedOut || result.code !== 0 ? { evidence: { error: result.err || `exit ${result.code}`, ...(result.timedOut ? { timeoutStop: result.stop || null } : {}) } } : {}),
     },
   });
 

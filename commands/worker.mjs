@@ -96,7 +96,7 @@ export default async function worker(argv) {
     const ws = proj.workers;
     console.log(`${ANSI.bold}WORKERS  (${ws.length})${ANSI.reset}`);
     if (ws.length === 0) { console.log('  (none registered)'); return; }
-    const order = ['stuck', 'running', 'dismissed', 'exited', 'killed'];
+    const order = ['stuck', 'running', 'unconfirmed', 'dismissed', 'exited', 'killed'];
     const byStatus = new Map(order.map((s) => [s, []]));
     for (const w of ws) (byStatus.get(w.status) || (byStatus.set(w.status, []), byStatus.get(w.status))).push(w);
     for (const status of order) {

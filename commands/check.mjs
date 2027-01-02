@@ -44,6 +44,12 @@ async function workRootOf() {
   return r.workRoot;
 }
 
+async function stateRootOf() {
+  const { paths } = await loadSpineLib();
+  const r = await resolveWorkAndStateRoots(paths);
+  return r ? r.stateRoot || r.workRoot : null;
+}
+
 const MARK = { pass: `${C.ok}✓${C.reset}`, fail: `${C.bad}✗${C.reset}`, warn: `${C.warn}!${C.reset}`, skipped: `${C.dim}–${C.reset}` };
 
 async function list(flags, positional) {
@@ -84,7 +90,7 @@ async function run(flags, positional) {
     else console.error(`  ${MARK.fail} ${onlyId}: ${ex.reason}`);
     process.exit(ex.ok ? 0 : 1);
   }
-  const res = await lib.runChecks({ workRoot: await workRootOf(), spawn: 'check', onlyId });
+  const res = await lib.runChecks({ workRoot: await workRootOf(), policyRoot: await stateRootOf(), spawn: 'check', onlyId });
   if (flags.json === true) {
     process.stdout.write(JSON.stringify({ exists: res.exists, error: res.error, failed: res.failed, checks: res.gate.evidence?.checks || [] }, null, 2) + '\n');
   } else if (!res.exists) {

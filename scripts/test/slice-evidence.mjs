@@ -294,9 +294,11 @@ async function main() {
   {
     const es = await lib('event-schema.mjs');
     ok('8 SLICE_STOP lists evidence as an optional array', es.EVENT_SCHEMA?.SLICE_STOP?.data?.evidence === 'array?' || /evidence: 'array\?'/.test(readFileSync(join(LIB, 'event-schema.mjs'), 'utf8')));
-    ok('8 the event contract is 1.25.0', es.EVENT_CONTRACT_VERSION === '1.25.0', es.EVENT_CONTRACT_VERSION);
+    // evidence arrived in contract 1.25.0; later additive bumps keep it.
+    const atLeast = (v, min) => { const a = String(v).split('.').map(Number), b = min.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; } return true; };
+    ok('8 the event contract is 1.25.0 or later', atLeast(es.EVENT_CONTRACT_VERSION, '1.25.0'), es.EVENT_CONTRACT_VERSION);
     const base = JSON.parse(readFileSync(join(here, '__fixtures__', 'event-contract-baseline.json'), 'utf8'));
-    ok('8 the committed baseline is the 1.25.0 contract', base.version === '1.25.0', base.version);
+    ok('8 the committed baseline is the current contract', base.version === es.EVENT_CONTRACT_VERSION, base.version + ' vs ' + es.EVENT_CONTRACT_VERSION);
   }
 
   }

@@ -23,7 +23,8 @@ export default {
   run: async (ctx, grant) => {
     const spawn = grant && Object.isFrozen(grant) && typeof grant.spawn === 'string' ? grant.spawn : null;
     const workRoot = ctx.roots?.workRoot || ctx.repoRoot;
-    const res = await runChecks({ workRoot, spawn });
+    const policyRoot = ctx.roots?.stateRoot || ctx.repoRoot;
+    const res = await runChecks({ workRoot, policyRoot, spawn });
     return res.gate;
   },
 };

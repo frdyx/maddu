@@ -299,7 +299,16 @@
 // artifacts with their content hashes, absent when the flag is not used. A
 // recorded hash is version identity only, never proof: readers must not count
 // evidence as a deliverable. Optional field → additive → minor bump.
-export const EVENT_CONTRACT_VERSION = '1.25.0';
+//
+// 1.26.0 — a worker launch is recorded BEFORE it happens (S02.4). Added
+// WORKER_SPAWN_INTENT, appended by spawnWorker before any process starts; if it
+// cannot be written, nothing is launched. It shares its `id` with the
+// WORKER_SPAWNED that follows. An intent with no WORKER_SPAWNED means the launch
+// is unconfirmed (the caller crashed, or the spawn record could not be written
+// and the process was stopped): readers must treat it as unknown, never as
+// running or finished. New event type → additive → minor bump; baseline
+// refreshed with this change.
+export const EVENT_CONTRACT_VERSION = '1.26.0';
 
 // The shared envelope — every spine event carries exactly these top-level keys.
 // Single source of truth for BOTH the generated JSON Schema / Markdown envelope
@@ -356,6 +365,7 @@ export const EVENT_SCHEMA = {
   SKILL_UPDATED: { summary: "An existing skill was edited.", data: { source: 'string?' } },
   SKILL_DELETED: { summary: "A skill was removed from the gallery.", data: { id: 'string' } },
   SKILL_APPLIED: { summary: "A skill body was applied during a session.", data: { id: 'string', sessionId: 'string', title: 'string' } },
+  WORKER_SPAWN_INTENT: { summary: "A worker launch is about to happen; written before any process starts. Without a WORKER_SPAWNED of the same id the launch is unconfirmed.", data: { id: 'string', runtime: 'string', command: 'string|null', args: 'array', log: 'string', sessionId: 'string|null', stage: 'string|null', wrapper: 'string|null' } },
   WORKER_SPAWNED: { summary: "A sub-worker subprocess was launched.", data: { id: 'string', args: 'array', command: 'string|null', error: 'string|null', log: 'string', modelHint: 'string|null', pid: 'number|null', runtime: 'string', sessionId: 'string|null', stage: 'string|null', wrapper: 'string|null', proc: 'object|null?' } },
   WORKER_HEARTBEAT: { summary: "A running worker reported it is still alive.", data: { focus: 'string|null', id: 'string' } },
   WORKER_EXITED: { summary: "A worker subprocess exited on its own.", data: { id: 'string', exitCode: 'number', reason: 'string', runtime: 'string', sessionId: 'string|null' } },

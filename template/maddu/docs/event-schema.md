@@ -3,7 +3,7 @@
 <!-- GENERATED FILE — do not edit. Source: template/maddu/runtime/lib/event-schema.mjs.
      Regenerate: `node scripts/generate.mjs`. Policed by the `generated-artifacts-current` gate. -->
 
-**Contract version:** `1.25.0` · **Event types:** 200
+**Contract version:** `1.26.0` · **Event types:** 201
 
 The spine is an append-only NDJSON event log. Every event shares one envelope;
 each `type` constrains its `data` payload. Data fields are **typed when present**
@@ -34,7 +34,7 @@ The contract version (`EVENT_CONTRACT_VERSION`) moves by:
 - **MINOR** — add an event type, or add a listed field to an existing type.
 - **PATCH** — summary/wording only; no shape change.
 
-## Events (200)
+## Events (201)
 
 | Event | Summary | Data fields |
 | --- | --- | --- |
@@ -66,6 +66,7 @@ The contract version (`EVENT_CONTRACT_VERSION`) moves by:
 | `SKILL_UPDATED` | An existing skill was edited. | `source: string?` |
 | `SKILL_DELETED` | A skill was removed from the gallery. | `id: string` |
 | `SKILL_APPLIED` | A skill body was applied during a session. | `id: string`, `sessionId: string`, `title: string` |
+| `WORKER_SPAWN_INTENT` | A worker launch is about to happen; written before any process starts. Without a WORKER_SPAWNED of the same id the launch is unconfirmed. | `id: string`, `runtime: string`, `command: string\|null`, `args: array`, `log: string`, `sessionId: string\|null`, `stage: string\|null`, `wrapper: string\|null` |
 | `WORKER_SPAWNED` | A sub-worker subprocess was launched. | `id: string`, `args: array`, `command: string\|null`, `error: string\|null`, `log: string`, `modelHint: string\|null`, `pid: number\|null`, `runtime: string`, `sessionId: string\|null`, `stage: string\|null`, `wrapper: string\|null`, `proc: object\|null?` |
 | `WORKER_HEARTBEAT` | A running worker reported it is still alive. | `focus: string\|null`, `id: string` |
 | `WORKER_EXITED` | A worker subprocess exited on its own. | `id: string`, `exitCode: number`, `reason: string`, `runtime: string`, `sessionId: string\|null` |
