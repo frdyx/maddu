@@ -17,7 +17,10 @@
 //
 // Rows tagged [posix] cannot run on Windows; they print NOT RUN, never PASS.
 
-import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile as fsWriteFile, readFile, rm, readdir, stat } from 'node:fs/promises';
+// Fixture files are written 0600, as Máddu writes a store; rows that need
+// other modes set them explicitly (POSIX refuses a group/other-readable store).
+const writeFile = (p, d, o) => fsWriteFile(p, d, { mode: 0o600, ...(typeof o === 'string' ? { encoding: o } : o || {}) });
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -61,7 +64,7 @@ async function events(root) {
   for (const n of (await readdir(dir)).sort()) for (const l of (await readFile(join(dir, n), 'utf8')).split('\n').filter(Boolean)) { try { out.push(JSON.parse(l)); } catch {} }
   return out;
 }
-async function resetAuth() { await rm(AUTH, { recursive: true, force: true }); await mkdir(AUTH, { recursive: true }); }
+async function resetAuth() { await rm(AUTH, { recursive: true, force: true }); await mkdir(AUTH, { recursive: true, mode: 0o700 }); } // private, as Máddu creates it (S02A)
 const codeOf = async (p) => { try { await p; return 'resolved'; } catch (e) { return e?.code || ('threw:' + e?.message); } };
 const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
 const bytes = async (f) => { try { return await readFile(f); } catch { return null; } };
