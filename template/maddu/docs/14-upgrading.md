@@ -7,6 +7,24 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### Unreleased (launch safety, S02)
+
+- Event contract **1.26.0** (additive). `WORKER_SPAWN_INTENT` is written
+  before every worker launch and shares its `id` with the `WORKER_SPAWNED`
+  that follows. If the intent cannot be written, nothing is launched. An
+  intent with no `WORKER_SPAWNED` is an unconfirmed launch: the worker list
+  shows it as `unconfirmed`, and a reader must not count it as running or
+  finished.
+- Worker logs are redacted before they are written: a worker's output now
+  passes through a small log-writer process. Logs stop at 64 MiB.
+- Workers, reviewers, declared `cmd` checks, replay commands and goal verify
+  commands no longer receive the full parent environment; see
+  [`36-trust-audit.md`](36-trust-audit.md). On Windows, variable names in the
+  allow and deny lists now match without regard to case.
+- On Windows a runtime binary must be a `.exe`, `.com`, `.cmd` or `.bat`
+  (a `.ps1` or extension-less binary is refused), and an argument holding
+  `"`, `%`, `!` or a line break is refused for a `.cmd`/`.bat` runtime.
+
 ### v1.164.0
 
 - Event contract **1.25.0** (additive). `SLICE_STOP` may carry an

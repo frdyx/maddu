@@ -46,6 +46,7 @@ export const EVENT_DISPOSITIONS = {
   SKILL_DELETED: { disp: 'dormant', reason: "skill lifecycle — skills are hand-authored (`maddu skill create`/`from-slice`); the auto-detector was retired (#5/F2, v1.81.0)" },
   SKILL_APPLIED: { disp: 'dormant', reason: "skill lifecycle — skills are hand-authored (`maddu skill create`/`from-slice`); the auto-detector was retired (#5/F2, v1.81.0)" },
   WORKER_SPAWNED: { disp: 'active' },
+  WORKER_SPAWN_INTENT: { disp: 'active' },
   WORKER_HEARTBEAT: { disp: 'dormant', reason: "real-worker lifecycle; fires only when a worker subprocess runs" },
   WORKER_EXITED: { disp: 'active' },
   WORKER_KILL_REQUESTED: { disp: 'dormant', reason: "real-worker lifecycle; fires only when a worker kill is requested" },

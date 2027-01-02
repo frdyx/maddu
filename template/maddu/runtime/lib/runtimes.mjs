@@ -20,7 +20,7 @@ import { append, EVENT_TYPES, genWorkerId, normalizeParentId, isRefId } from './
 import { resolveWorkerEnv } from './worker-env.mjs';
 import { redactSpawn, redactLeaves } from './secret-scan.mjs';
 import { isValidAuthority } from './pricing.mjs';
-import { captureProc } from './process-tree.mjs';
+import { captureProc, stopTreeBounded } from './process-tree.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -40,6 +40,9 @@ const BUILTIN_WRAPPERS = {
   // zero special-case code in the spawn path.
   'hermes':   join(__dirname, 'runtimes', 'hermes-wrapper.mjs'),
 };
+
+// S02.4 — the redacting log writer every spawned worker's output goes through.
+const LOG_SINK_PATH = join(dirname(fileURLToPath(import.meta.url)), 'log-sink.mjs');
 
 function wrapperPathFor(descriptor) {
   if (!descriptor) return null;
@@ -784,8 +787,11 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   await ensureDir(logsDir(repoRoot));
   const workerId = genWorkerId();
   const logPath = join(logsDir(repoRoot), `${workerId}.log`);
-  const logFh = await open(logPath, 'a');
+  // The log file exists from the start; only the log sink writes to it (S02.4).
+  try { await (await open(logPath, 'a')).close(); } catch {}
   const args = [...(r.args || []), ...(opts.extraArgs || [])];
+  // Test seam (S02.4 fault injection); production always uses spine.append.
+  const record = opts.deps?.append || append;
   const cwd = opts.cwd || r.spawn?.cwd || process.cwd();
   // v1.2.0 Phase 2 — worker env allowlist. Filter `process.env` BEFORE
   // injecting MADDU_* bookkeeping vars. Default-deny known secret-keyed
@@ -891,13 +897,41 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   // shell:true). `claude -p` / `codex exec` read the prompt from stdin. The task
   // is also in env MADDU_TASK. Callers pass `opts.task`, not an argv arg.
   const taskStdin = (typeof opts.task === 'string' && opts.task.length > 0) ? opts.task : null;
+  // Scrub command/args before persisting — no-op on clean text (r.binary +
+  // runtime flags), redacts a secret-shaped value a caller slipped into
+  // extraArgs. The prompt itself rides via stdin and is never logged.
+  const spawnRec = redactSpawn({ command: r.binary, args });
+  // S02.4 — the launch is on the spine BEFORE it happens. If the intent
+  // cannot be written, nothing is launched: a worker the spine never heard of
+  // is exactly what this prevents. It shares its id with the WORKER_SPAWNED
+  // below; an intent with no WORKER_SPAWNED reads as 'unconfirmed'.
+  try {
+    await record(repoRoot, {
+      type: EVENT_TYPES.WORKER_SPAWN_INTENT,
+      actor: effectiveSession,
+      lane: opts.lane || null,
+      data: { id: workerId, runtime: name, command: spawnRec.command, args: spawnRec.args, log: logPath, sessionId: effectiveSession, stage: opts.stage || null, wrapper: wrapperPath ? (r.wrapper || 'custom') : null }
+    });
+  } catch (err) {
+    return { workerId, pid: null, log: logPath, error: `launch refused: the launch intent could not be recorded (${err.message})`, exitCode: -1 };
+  }
   let exitPromise = null;
+  let sink = null, sinkDone = null;
   try {
     if (launch.error) throw new Error(launch.error);
+    // S02.4 — the worker's stdout AND stderr go to a log sink, the only writer
+    // of the log file, which redacts before anything reaches disk. It runs
+    // detached alongside a fire-and-forget worker and ends when every writer
+    // has closed the pipe. If it cannot start, the worker is not launched.
+    sink = spawn(process.execPath, [LOG_SINK_PATH, logPath], {
+      stdio: ['pipe', 'ignore', 'ignore'], detached: !waitForExit, windowsHide: true
+    });
+    sinkDone = new Promise((resolve) => { sink.on('exit', resolve); sink.on('error', resolve); });
+    if (!sink.pid || !sink.stdin) throw new Error('the log sink could not start');
     const launchFrom = Date.now();
     child = spawn(launch.command, launch.args, {
-      cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', logFh.fd, logFh.fd], detached: !waitForExit,
-      shell: false, windowsVerbatimArguments: launch.verbatim
+      cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', sink.stdin, sink.stdin], detached: !waitForExit,
+      shell: false, windowsVerbatimArguments: launch.verbatim, windowsHide: true
     });
     pid = child.pid;
     // Launch record, so a later `worker kill` can prove the pid is still ours.
@@ -923,23 +957,42 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   } catch (err) {
     error = err.message;
   } finally {
-    try { await logFh.close(); } catch {}
+    // The worker holds its own copy of the pipe; drop ours so the sink sees
+    // end of stream when the worker (and its descendants) are done. With no
+    // worker, this ends the sink at once.
+    if (sink) { try { sink.stdin.destroy(); } catch {} if (!waitForExit) sink.unref(); }
   }
 
-  // Either way, record the spawn intent in the spine. For autoRegister
-  // descriptors the actor and sessionId are the freshly-minted child
-  // session id (not the caller's) — that's how the cockpit reads the
-  // fan-out as a tree instead of a flat list keyed by parent.
-  // Scrub command/args before persisting — no-op on clean text (r.binary +
-  // runtime flags), redacts a secret-shaped value a caller slipped into
-  // extraArgs. The prompt itself rides via stdin and is never logged.
-  const spawnRec = redactSpawn({ command: r.binary, args });
-  await append(repoRoot, {
-    type: EVENT_TYPES.WORKER_SPAWNED,
-    actor: effectiveSession,
-    lane: opts.lane || null,
-    data: { id: workerId, command: spawnRec.command, args: spawnRec.args, pid, runtime: name, log: logPath, sessionId: effectiveSession, wrapper: wrapperPath ? (r.wrapper || 'custom') : null, modelHint: resolvedHint || null, stage: opts.stage || null, error, proc }
-  });
+  // Record the outcome in the spine. For autoRegister descriptors the actor
+  // and sessionId are the freshly-minted child session id (not the caller's)
+  // — that's how the cockpit reads the fan-out as a tree instead of a flat
+  // list keyed by parent.
+  try {
+    await record(repoRoot, {
+      type: EVENT_TYPES.WORKER_SPAWNED,
+      actor: effectiveSession,
+      lane: opts.lane || null,
+      data: { id: workerId, command: spawnRec.command, args: spawnRec.args, pid, runtime: name, log: logPath, sessionId: effectiveSession, wrapper: wrapperPath ? (r.wrapper || 'custom') : null, modelHint: resolvedHint || null, stage: opts.stage || null, error, proc }
+    });
+  } catch (err) {
+    // S02.4 — launched, but the spine does not know it. A live unrecorded
+    // worker is what intent-first exists to prevent, so stop it, then record
+    // why (best-effort: the spine may still be failing).
+    let stop = null;
+    if (pid) {
+      try { stop = await stopTreeBounded(pid, proc); } catch (e) { stop = { status: 'refused', detail: e.message }; }
+      if (stop.status !== 'stopped' && stop.status !== 'ended') { try { child.kill('SIGKILL'); } catch {} }
+    }
+    const how = !pid ? 'no process had started'
+      : stop.status === 'stopped' ? 'the process was stopped'
+      : stop.status === 'ended' ? 'the process had already exited; its descendants were not confirmed stopped'
+      : `the process was NOT confirmed stopped (${stop.status}${stop.code ? ` ${stop.code}` : ''})`;
+    const reason = `launched, but the spawn record was not written (${err.message}); ${how}`;
+    try {
+      await record(repoRoot, { type: EVENT_TYPES.WORKER_EXITED, actor: null, lane: null, data: { id: workerId, exitCode: -1, reason, runtime: name, sessionId: effectiveSession } });
+    } catch {}
+    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop };
+  }
   // v1.2.0 Phase 2 — WORKER_ENV_FILTERED event records what was allowed
   // and denied for this spawn. Denied list is KEYS ONLY — never values —
   // per the hard constraint on secret logging.
@@ -972,7 +1025,9 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   // so callers can branch on success/failure.
   if (waitForExit && child && exitPromise) {
     const exitCode = await exitPromise;
-    await append(repoRoot, {
+    // Let the sink finish writing the log before reporting (bounded).
+    if (sinkDone) await Promise.race([sinkDone, new Promise((r) => setTimeout(r, 5000).unref())]);
+    await record(repoRoot, {
       type: EVENT_TYPES.WORKER_EXITED,
       actor: effectiveSession, lane: opts.lane || null,
       data: { id: workerId, exitCode, runtime: name, sessionId: effectiveSession }

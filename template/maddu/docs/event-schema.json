@@ -3,7 +3,7 @@
   "$id": "https://github.com/frdyx/maddu/blob/main/docs/event-schema.json",
   "title": "Máddu spine event",
   "description": "The published contract for a single append-only spine event. Generated from template/maddu/runtime/lib/event-schema.mjs — do not edit by hand. Data fields are typed when present; the payload is open (extra keys are valid, additive-only within a MAJOR).",
-  "x-contractVersion": "1.25.0",
+  "x-contractVersion": "1.26.0",
   "type": "object",
   "required": [
     "v",
@@ -56,6 +56,7 @@
         "SKILL_UPDATED",
         "SKILL_DELETED",
         "SKILL_APPLIED",
+        "WORKER_SPAWN_INTENT",
         "WORKER_SPAWNED",
         "WORKER_HEARTBEAT",
         "WORKER_EXITED",
@@ -1115,6 +1116,62 @@
               },
               "title": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "WORKER_SPAWN_INTENT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "description": "A worker launch is about to happen; written before any process starts. Without a WORKER_SPAWNED of the same id the launch is unconfirmed.",
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "runtime": {
+                "type": "string"
+              },
+              "command": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "args": {
+                "type": "array"
+              },
+              "log": {
+                "type": "string"
+              },
+              "sessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "stage": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wrapper": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }

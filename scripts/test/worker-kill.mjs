@@ -94,7 +94,7 @@ try {
     ok('cli: exits 0 and says killed', r.status === 0 && /killed/.test(r.stdout), (r.stdout + r.stderr).trim());
     ok('cli: every process in the tree is gone', await allGone(t.pids), t.pids.filter(alive).join(','));
     ok('spine: request is written before the outcome',
-      (await typesFor(t.id)).join() === 'WORKER_SPAWNED,WORKER_KILL_REQUESTED,WORKER_KILLED', (await typesFor(t.id)).join());
+      (await typesFor(t.id)).join() === 'WORKER_SPAWN_INTENT,WORKER_SPAWNED,WORKER_KILL_REQUESTED,WORKER_KILLED', (await typesFor(t.id)).join());
     const k = (await events('WORKER_KILLED')).pop();
     ok('spine: the kill is confirmed and keeps the reason', k.data.confirmed === true && k.data.reason === 'test' && k.data.processes >= 3, JSON.stringify(k.data));
     ok('projection: status is killed', (await worker(t.id)).status === 'killed');
