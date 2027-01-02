@@ -11,6 +11,44 @@ narrative summary.
 
 ---
 
+## [v1.165.0] · 2027-01-02 · launch safety
+
+A minor release. Four fixes to how Máddu starts workers and commands: what
+they inherit, how their arguments reach the program, when the launch is
+recorded and what lands in their logs.
+
+- **No raw parent environment.** Workers, reviewers, declared `cmd` checks,
+  replay commands and goal-verify commands get a filtered environment built
+  from the worker-env allowlist, with a deny floor for secrets that no
+  allowlist can lift. A malformed policy file is refused as a whole. On
+  Windows, variable names match without regard to case. A reviewer is no
+  longer detached, and stopping it stops its whole process tree.
+- **Arguments are never parsed by a shell.** `spawnWorker` no longer uses
+  `shell: true`. On Windows a `.exe`/`.com` runs directly; a `.cmd`/`.bat`
+  runs through `cmd.exe /d /s /c` with every part quoted, and an argument
+  holding `"`, `%`, `!` or a line break is refused. Any other binary type
+  (`.ps1`, no extension) is refused before launch. The bridge spawn route
+  answers malformed `args` with a 400.
+- **A launch is recorded before it happens.** `WORKER_SPAWN_INTENT` is
+  written before any process starts; if it can't be written, nothing
+  launches. Until its `WORKER_SPAWNED` exists the worker is listed as
+  `unconfirmed`. If the spawn record fails after launch, Máddu stops the
+  process tree and writes `WORKER_EXITED` only when the stop is confirmed;
+  otherwise it writes `WORKER_KILL_FAILED` with `unresolved: true`, and
+  `maddu runtime spawn` says processes may still be running.
+- **Worker logs are redacted before they are written.** A small log-writer
+  process redacts secrets line by line, suppresses private-key blocks
+  (including ones that start or end mid-line), discards a line longer than
+  1 MiB whole, and caps a log at 64 MiB on a line boundary. The worker starts
+  only after that process has opened a real log file. Provider wrappers now
+  respect a full pipe and exit only after their output is written.
+- **Event contract 1.26.0** (additive): new `WORKER_SPAWN_INTENT` event; a
+  worker may be `unconfirmed`.
+
+Known limits: a private-key marker longer than 64 KiB split across two reads
+inside a discarded line is not recognised; `learn`/`blueprint` workers still
+start through a shell (with arguments Máddu builds itself).
+
 ## [v1.164.0] · 2027-01-02 · evidence on slice-stop
 
 A minor release. A slice-stop can now point at what a reviewer should look at
