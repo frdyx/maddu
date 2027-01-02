@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+// credential-store (S02A) — device-local credentials are crash-safe and
+// unambiguous. Every value here is synthetic; the config dir is a temp dir.
+//
+//   P  provider ids      → validated at the storage boundary (lib, CLI, HTTP)
+//   F  read faults       → missing / unreadable / corrupt / invalid schema /
+//                          unsafe type / unsafe mode are distinct, never "empty",
+//                          and block every mutation with the bytes untouched
+//   A  atomic write      → a failure before the commit keeps the prior bytes and
+//                          leaves no temp file; an ambiguous commit is settled by
+//                          reading the file back
+//   C  concurrency       → parallel adds (in-process and across processes) lose
+//                          nothing
+//   H  no usable key     → all keys rate-limited = a hold (null), never a pick
+//   M  masking           → no value in HTTP, events, labels or error text
+//   K  compatibility     → an existing store still loads and rotates
+//
+// Rows tagged [posix] cannot run on Windows; they print NOT RUN, never PASS.
+
+import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, stat } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const LIB = join(__dirname, '..', '..', 'template', 'maddu', 'runtime', 'lib');
+const lib = (f) => import(pathToFileURL(join(LIB, f)).href);
+
+let pass = 0, fail = 0, notRun = 0;
+function ok(name, cond, extra = '') {
+  if (cond) { pass++; console.log(`  [PASS] ${name}`); }
+  else { fail++; console.log(`  [FAIL] ${name}${extra ? ' — ' + String(extra).slice(0, 300) : ''}`); }
+}
+function skip(name, why) { notRun++; console.log(`  [NOT RUN] ${name} — ${why}`); }
+
+const CFG = await mkdtemp(join(tmpdir(), 'maddu-s02a-cfg-'));
+process.env.APPDATA = CFG;
+process.env.XDG_CONFIG_HOME = CFG;
+const AUTH = join(CFG, 'maddu', 'auth');
+const WIN = process.platform === 'win32';
+
+const auth = await lib('auth.mjs');
+const { routeAuth } = await lib('bridge-routes-capabilities.mjs');
+// The write-step seam; absent on the pre-fix code, where those rows just fail.
+const setOps = (o) => (typeof auth.__setAuthOpsForTest === 'function' ? auth.__setAuthOpsForTest(o) : () => {});
+
+// Synthetic credentials: shaped like keys, never real.
+const V1 = 'sk-synthetic-S02A-aaaaaaaaaaaaaaaaaaaaaaaa1111';
+const V2 = 'sk-synthetic-S02A-bbbbbbbbbbbbbbbbbbbbbbbb2222';
+const V3 = 'sk-synthetic-S02A-cccccccccccccccccccccccc3333';
+
+async function makeRoot() {
+  const root = await mkdtemp(join(tmpdir(), 'maddu-s02a-'));
+  for (const d of ['events', 'state', 'config']) await mkdir(join(root, '.maddu', d), { recursive: true });
+  return root;
+}
+async function events(root) {
+  const dir = join(root, '.maddu', 'events'); const out = [];
+  for (const n of (await readdir(dir)).sort()) for (const l of (await readFile(join(dir, n), 'utf8')).split('\n').filter(Boolean)) { try { out.push(JSON.parse(l)); } catch {} }
+  return out;
+}
+async function resetAuth() { await rm(AUTH, { recursive: true, force: true }); await mkdir(AUTH, { recursive: true }); }
+const codeOf = async (p) => { try { await p; return 'resolved'; } catch (e) { return e?.code || ('threw:' + e?.message); } };
+const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
+const bytes = async (f) => { try { return await readFile(f); } catch { return null; } };
+const residue = async () => (await readdir(AUTH)).filter((n) => !n.endsWith('.json'));
+
+function fakeRes() {
+  const r = { status: 0, body: '', headers: {} };
+  r.writeHead = (s, h) => { r.status = s; Object.assign(r.headers, h || {}); return r; };
+  r.setHeader = (k, v) => { r.headers[k] = v; };
+  r.end = (b) => { r.body += b ? String(b) : ''; r.done = true; };
+  r.write = (b) => { r.body += String(b); return true; };
+  return r;
+}
+async function http(root, method, path) {
+  const res = fakeRes();
+  const req = { method, headers: {}, on() {}, [Symbol.asyncIterator]: async function* () {} };
+  const handled = await routeAuth({ req, res, path, repoRoot: root });
+  return { handled, status: res.status, body: res.body };
+}
+
+const root = await makeRoot();
+
+// ── P provider ids ──────────────────────────────────────────────────────────
+console.log('P provider ids');
+await resetAuth();
+const BAD = ['../evil', 'a/b', 'a\\b', '..', '.', '', 'x.', 'CON', 'nul', 'com1', 'a\0b', 'a'.repeat(65), ' lead', 'a:b'];
+for (const p of BAD) {
+  ok(`P1 addKey refuses provider ${JSON.stringify(p)}`, (await codeOf(auth.addKey(root, { provider: p, value: V1 }))) === 'invalid-provider');
+}
+ok('P1 nothing was written outside the auth dir', (await bytes(join(CFG, 'maddu', 'evil.json'))) === null && (await bytes(join(CFG, 'evil.json'))) === null);
+ok('P2 listKeys refuses a traversal id', (await codeOf(auth.listKeys('../evil'))) === 'invalid-provider');
+ok('P2 revealValue refuses a traversal id', (await codeOf(auth.revealValue?.('../evil', 'key_x') ?? Promise.reject(Object.assign(new Error('no revealValue'), { code: 'missing' })))) === 'invalid-provider');
+for (const p of ['anthropic', 'email-smtp', 'telegram', 'open.ai_2']) {
+  ok(`P3 valid provider ${p} accepted`, (await codeOf(auth.addKey(root, { provider: p, value: V1 }))) === 'resolved');
+}
+{
+  const r = await http(root, 'GET', '/bridge/auth/..%2Fevil');
+  ok('P4 bridge: encoded traversal in the provider is a 400', r.status === 400, `${r.status} ${r.body}`);
+  const r2 = await http(root, 'GET', '/bridge/auth/anthropic');
+  ok('P4 bridge: a valid provider still answers 200', r2.status === 200, `${r2.status}`);
+}
+
+// ── F read faults ───────────────────────────────────────────────────────────
+console.log('F read faults');
+await resetAuth();
+ok('F0 missing store reads as empty (not a fault)', JSON.stringify(await auth.listKeys('anthropic')) === '[]');
+{
+  const f = join(AUTH, 'anthropic.json');
+  await writeFile(f, `{"schemaVersion":1,"provider":"anthropic","keys":[{"id":"key_a","value":"${V1}"`); // truncated
+  const before = await bytes(f);
+  const e = await errOf(auth.listKeys('anthropic'));
+  ok('F1 corrupt JSON is its own fault', e?.code === 'corrupt', e?.code);
+  ok('F1 the fault text holds no credential material', e && !String(e.message).includes(V1) && !String(e.message).includes(V1.slice(-12)), e?.message);
+  ok('F1 add refuses a corrupt store', (await codeOf(auth.addKey(root, { provider: 'anthropic', value: V2 }))) === 'corrupt');
+  ok('F1 the corrupt bytes are untouched (never overwritten as empty)', Buffer.compare(before, await bytes(f)) === 0);
+  ok('F1 remove and rate-limit refuse too', (await codeOf(auth.removeKey(root, 'anthropic', 'key_a'))) === 'corrupt' && (await codeOf(auth.markRateLimited(root, 'anthropic', 'key_a'))) === 'corrupt');
+  ok('F1 activeValue refuses (no silent "no key")', (await codeOf(auth.activeValue(root, 'anthropic'))) === 'corrupt');
+}
+{
+  await resetAuth();
+  const f = join(AUTH, 'openai.json');
+  for (const [label, doc] of [['keys not an array', { schemaVersion: 1, provider: 'openai', keys: 'x' }], ['a key without value', { schemaVersion: 1, provider: 'openai', keys: [{ id: 'key_a' }] }], ['unknown schemaVersion', { schemaVersion: 99, provider: 'openai', keys: [] }], ['not an object', [1, 2]]]) {
+    await writeFile(f, JSON.stringify(doc));
+    const before = await bytes(f);
+    ok(`F2 invalid schema (${label}) is its own fault`, (await codeOf(auth.listKeys('openai'))) === 'invalid-schema');
+    ok(`F2 add refuses it (${label}), bytes untouched`, (await codeOf(auth.addKey(root, { provider: 'openai', value: V2 }))) === 'invalid-schema' && Buffer.compare(before, await bytes(f)) === 0);
+  }
+}
+{
+  await resetAuth();
+  await mkdir(join(AUTH, 'dirprov.json'));
+  ok('F3 a non-file at the store path is unsafe-type', (await codeOf(auth.listKeys('dirprov'))) === 'unsafe-type');
+  ok('F3 add refuses it', (await codeOf(auth.addKey(root, { provider: 'dirprov', value: V2 }))) === 'unsafe-type');
+}
+{
+  await resetAuth();
+  const { symlink } = await import('node:fs/promises');
+  await writeFile(join(CFG, 'outside.json'), JSON.stringify({ schemaVersion: 1, provider: 'linked', keys: [] }));
+  let linked = true;
+  try { await symlink(join(CFG, 'outside.json'), join(AUTH, 'linked.json')); } catch { linked = false; }
+  if (linked) {
+    ok('F4 a symlinked store file is unsafe-type', (await codeOf(auth.listKeys('linked'))) === 'unsafe-type');
+    ok('F4 add refuses it and the link target is untouched', (await codeOf(auth.addKey(root, { provider: 'linked', value: V2 }))) === 'unsafe-type' && !(await readFile(join(CFG, 'outside.json'), 'utf8')).includes('key_'));
+  } else skip('F4 symlinked store file', 'this account cannot create symlinks');
+}
+{
+  await resetAuth();
+  await writeFile(join(AUTH, 'anthropic.json'), JSON.stringify({ schemaVersion: 1, provider: 'anthropic', keys: [] }));
+  const restore = setOps({ readFile: async () => { throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); } });
+  ok('F5 an unreadable store is its own fault', (await codeOf(auth.listKeys('anthropic'))) === 'unreadable');
+  ok('F5 add refuses it', (await codeOf(auth.addKey(root, { provider: 'anthropic', value: V2 }))) === 'unreadable');
+  restore();
+}
+{
+  await resetAuth();
+  await auth.addKey(root, { provider: 'good', value: V1 });
+  await writeFile(join(AUTH, 'broken.json'), '{nope');
+  const e = await errOf(auth.listProviders());
+  const list = e ? [] : await auth.listProviders();
+  ok('F6 listProviders survives one damaged store', !e, e?.message);
+  ok('F6 the damaged store is listed with its fault, the good one normally', list.find((p) => p.provider === 'broken')?.fault === 'corrupt' && list.find((p) => p.provider === 'good')?.keyCount === 1, JSON.stringify(list));
+  const r = await http(root, 'GET', '/bridge/auth/broken');
+  ok('F6 bridge: a damaged store answers 409 with its code, no content', r.status === 409 && /corrupt/.test(r.body) && !r.body.includes('nope'), `${r.status} ${r.body}`);
+}
+{
+  const problem = auth.posixModeProblem;
+  ok('F7 mode check: 0600 owned by us is fine', typeof problem === 'function' && problem({ mode: 0o100600, uid: 1000 }, 1000) === null);
+  ok('F7 mode check: group/other bits are unsafe-mode', problem?.({ mode: 0o100644, uid: 1000 }, 1000) === 'unsafe-mode');
+  ok('F7 mode check: another owner is unsafe-mode', problem?.({ mode: 0o100600, uid: 0 }, 1000) === 'unsafe-mode');
+  if (!WIN) {
+    await resetAuth();
+    const f = join(AUTH, 'wide.json');
+    await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'wide', keys: [] }), { mode: 0o644 });
+    const { chmod } = await import('node:fs/promises'); await chmod(f, 0o644);
+    ok('F7 [posix] a world-readable store is refused', (await codeOf(auth.listKeys('wide'))) === 'unsafe-mode');
+  } else skip('F7 [posix] world-readable store refused', 'POSIX modes do not apply on Windows');
+}
+
+// ── A atomic write ──────────────────────────────────────────────────────────
+console.log('A atomic write');
+for (const step of ['write', 'sync', 'rename']) {
+  await resetAuth();
+  await auth.addKey(root, { provider: 'anthropic', value: V1 });
+  const f = join(AUTH, 'anthropic.json');
+  const before = await bytes(f);
+  const restore = setOps({ [step]: async () => { throw Object.assign(new Error(`synthetic ${step} failure`), { code: 'EIO' }); } });
+  const e = await errOf(auth.addKey(root, { provider: 'anthropic', value: V2 }));
+  restore();
+  ok(`A1 ${step} failure: the add fails as write-failed`, e?.code === 'write-failed', e?.code);
+  ok(`A1 ${step} failure: the prior bytes are kept`, Buffer.compare(before, await bytes(f)) === 0);
+  ok(`A1 ${step} failure: no temp file left behind`, (await residue()).length === 0, JSON.stringify(await residue()));
+  ok(`A1 ${step} failure: no AUTH_KEY_ADDED for the failed add`, !(await events(root)).some((ev) => ev.type === 'AUTH_KEY_ADDED' && ev.data?.tail === V2.slice(-4)));
+}
+{
+  await resetAuth();
+  await auth.addKey(root, { provider: 'anthropic', value: V1 });
+  const restore = setOps({ syncDir: async () => { throw Object.assign(new Error('synthetic dir fsync failure'), { code: 'EIO' }); } });
+  const e = await errOf(auth.addKey(root, { provider: 'anthropic', value: V2 }));
+  restore();
+  const keys = await auth.listKeys('anthropic');
+  ok('A2 durability unconfirmed after the rename: settled by reading back, the add stands', !e && keys.length === 2, e?.message);
+}
+{
+  await resetAuth();
+  await auth.addKey(root, { provider: 'anthropic', value: V1 });
+  const { rename } = await import('node:fs/promises');
+  const restore = setOps({ rename: async (a, b) => { await rename(a, b); throw Object.assign(new Error('synthetic: renamed, then reported failure'), { code: 'EIO' }); } });
+  const e = await errOf(auth.addKey(root, { provider: 'anthropic', value: V2 }));
+  restore();
+  ok('A3 rename reported failed but happened: the read-back settles it as committed', !e && (await auth.listKeys('anthropic')).length === 2, e?.code);
+}
+{
+  await resetAuth();
+  let mode = null;
+  const restore = setOps({ onOpenTemp: (m) => { mode = m; } });
+  await auth.addKey(root, { provider: 'anthropic', value: V1 });
+  restore();
+  ok('A4 the temp file is created with mode 0600 from the start', mode === 0o600, String(mode));
+  if (!WIN) ok('A4 [posix] the committed file is 0600', ((await stat(join(AUTH, 'anthropic.json'))).mode & 0o777) === 0o600);
+  else skip('A4 [posix] committed file mode', 'POSIX modes do not apply on Windows');
+}
+
+// ── C concurrency ───────────────────────────────────────────────────────────
+console.log('C concurrency');
+{
+  await resetAuth();
+  const vals = Array.from({ length: 20 }, (_, i) => `sk-synthetic-S02A-par-${String(i).padStart(4, '0')}-xxxxxxxxxxxx`);
+  const results = await Promise.allSettled(vals.map((v) => auth.addKey(root, { provider: 'par', value: v })));
+  const keys = await auth.listKeys('par');
+  ok('C1 20 parallel adds in one process: all 20 kept', keys.length === 20 && results.every((r) => r.status === 'fulfilled'), `${keys.length} kept; ${results.filter((r) => r.status === 'rejected').map((r) => r.reason?.code).join(',')}`);
+}
+{
+  await resetAuth();
+  const child = (tag) => new Promise((resolve) => {
+    const code = `const a = await import(${JSON.stringify(pathToFileURL(join(LIB, 'auth.mjs')).href)});
+let bad = 0; await Promise.all(Array.from({ length: 10 }, (_, i) => a.addKey(${JSON.stringify(root)}, { provider: 'xproc', value: 'sk-synthetic-S02A-${tag}-' + String(i).padStart(4, '0') + '-yyyyyyyyyy' }).catch(() => { bad++; })));
+process.stdout.write(String(bad));`;
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, APPDATA: CFG, XDG_CONFIG_HOME: CFG }, windowsHide: true });
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', (c) => resolve({ c, out }));
+  });
+  const [a, b] = await Promise.all([child('p1'), child('p2')]);
+  const keys = await auth.listKeys('xproc');
+  ok('C2 two processes adding 10 each at once: all 20 kept', keys.length === 20 && a.out === '0' && b.out === '0', `${keys.length} kept; failures ${a.out}/${b.out}`);
+}
+{
+  await resetAuth();
+  await auth.addKey(root, { provider: 'mix', value: V1 });
+  const k1 = (await auth.listKeys('mix'))[0].id;
+  await Promise.all([auth.addKey(root, { provider: 'mix', value: V2 }), auth.removeKey(root, 'mix', k1), auth.addKey(root, { provider: 'mix', value: V3 }), auth.activeValue(root, 'mix')]);
+  const tails = (await auth.listKeys('mix')).map((k) => k.tail).sort();
+  ok('C3 add/remove/activate at once: exactly the expected keys remain', JSON.stringify(tails) === JSON.stringify([V2.slice(-4), V3.slice(-4)].sort()), JSON.stringify(tails));
+}
+
+// ── H no usable key ─────────────────────────────────────────────────────────
+console.log('H no usable key');
+{
+  await resetAuth();
+  const r2 = await makeRoot();
+  const a = await auth.addKey(r2, { provider: 'lim', value: V1 });
+  const b = await auth.addKey(r2, { provider: 'lim', value: V2 });
+  const soon = new Date(Date.now() + 60_000).toISOString(), later = new Date(Date.now() + 600_000).toISOString();
+  await auth.markRateLimited(r2, 'lim', a.id, later);
+  await auth.markRateLimited(r2, 'lim', b.id, soon);
+  const v = await auth.activeValue(r2, 'lim');
+  ok('H1 every key rate-limited: no key is handed out (a hold)', v === null, v ? 'a key was picked' : '');
+  ok('H1 no AUTH_KEY_ROTATED onto a rate-limited key', !(await events(r2)).some((e) => e.type === 'AUTH_KEY_ROTATED'));
+  const st = await auth.credentialStatus?.('lim');
+  ok('H2 credentialStatus says all-rate-limited with the earliest ready time', st?.state === 'all-rate-limited' && st?.nextReadyAt === soon, JSON.stringify(st));
+  ok('H2 activeMasked shows no active key when none is usable', (await auth.activeMasked('lim')) === null);
+  ok('H3 credentialStatus for an empty provider says no-keys', (await auth.credentialStatus?.('nobody'))?.state === 'no-keys');
+}
+{
+  await resetAuth();
+  const r3 = await makeRoot();
+  const a = await auth.addKey(r3, { provider: 'rot', value: V1 });
+  await auth.addKey(r3, { provider: 'rot', value: V2 });
+  ok('H4 first pick is the first ready key', (await auth.activeValue(r3, 'rot')) === V1);
+  await auth.markRateLimited(r3, 'rot', a.id, new Date(Date.now() + 600_000).toISOString());
+  ok('H4 rotation still moves to the next ready key', (await auth.activeValue(r3, 'rot')) === V2);
+  const rot = (await events(r3)).find((e) => e.type === 'AUTH_KEY_ROTATED');
+  ok('H4 rotation is recorded with a stable from/to and reason', rot?.data?.from === a.id && rot?.data?.reason === 'rate-limited', JSON.stringify(rot?.data));
+}
+
+// ── M masking ───────────────────────────────────────────────────────────────
+console.log('M masking');
+{
+  await resetAuth();
+  const r4 = await makeRoot();
+  ok('M1 a label holding the value is refused', (await codeOf(auth.addKey(r4, { provider: 'mask', value: V1, label: `mine ${V1}` }))) === 'label-contains-secret');
+  await auth.addKey(r4, { provider: 'mask', value: V1, label: 'personal' });
+  const r = await http(r4, 'GET', '/bridge/auth/mask');
+  ok('M2 bridge GET carries the tail only', r.status === 200 && !r.body.includes(V1) && !r.body.includes(V1.slice(0, -4)) && r.body.includes(V1.slice(-4)), r.body.slice(0, 200));
+  const evs = JSON.stringify(await events(r4));
+  ok('M3 no event carries the value or more than the tail', !evs.includes(V1) && !evs.includes(V1.slice(-8)));
+  const e = await errOf(auth.addKey(r4, { provider: 'mask', value: 'short' }));
+  ok('M4 a rejected value is not echoed in the error', e && !String(e.message).includes('short'), e?.message);
+}
+{
+  await resetAuth();
+  const r5 = await makeRoot();
+  const tg = await import(pathToFileURL(join(LIB, '..', '..', 'plugins', 'comms', 'telegram.mjs')).href);
+  const dc = await import(pathToFileURL(join(LIB, '..', '..', 'plugins', 'comms', 'discord.mjs')).href);
+  const TG = '123456789:synthetic-S02A-telegram-token-abcdefghij';
+  const DC = 'synthetic.S02A.discord-token-abcdefghijklmnopqrstuvwxyz0123';
+  await tg.setToken(r5, TG); await dc.setToken(r5, DC);
+  const labels = [...(await auth.listKeys('telegram')), ...(await auth.listKeys('discord'))].map((k) => k.label).join(' ');
+  ok('M5 comms token labels carry no token material', !labels.includes('123456789') && !labels.includes(DC.slice(0, 8)), labels);
+}
+
+// ── K compatibility ─────────────────────────────────────────────────────────
+console.log('K compatibility');
+{
+  await resetAuth();
+  const r6 = await makeRoot();
+  // The exact shape v1.165.0 writes, including a field a newer writer added.
+  await writeFile(join(AUTH, 'legacy.json'), JSON.stringify({ schemaVersion: 1, provider: 'legacy', keys: [
+    { id: 'key_0123456789abcdef', label: 'old', tail: V1.slice(-4), addedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', lastUsedAt: null, rateLimitedUntil: null, value: V1, extra: 'kept' }
+  ] }, null, 2) + '\n');
+  const keys = await auth.listKeys('legacy');
+  ok('K1 an existing store still loads with its masks', keys.length === 1 && keys[0].tail === V1.slice(-4) && keys[0].label === 'old');
+  ok('K1 its value is still served to the authorized consumer', (await auth.activeValue(r6, 'legacy')) === V1);
+  await auth.addKey(r6, { provider: 'legacy', value: V2 });
+  const doc = JSON.parse(await readFile(join(AUTH, 'legacy.json'), 'utf8'));
+  ok('K2 a write keeps unknown fields of existing records', doc.keys[0].extra === 'kept' && doc.keys.length === 2);
+  ok('K3 revealValue returns the value for a valid provider and key', (await auth.revealValue?.('legacy', 'key_0123456789abcdef')) === V1);
+}
+
+await rm(CFG, { recursive: true, force: true }).catch(() => {});
+await rm(root, { recursive: true, force: true }).catch(() => {});
+console.log(`credential-store: ${pass} passed, ${fail} failed${notRun ? `, ${notRun} not run` : ''}`);
+process.exit(fail ? 1 : 0);

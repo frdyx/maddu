@@ -55,7 +55,7 @@ export async function setToken(repoRoot, value, by = null) {
   if (!value || typeof value !== 'string') throw new Error('token value required');
   // Discord bot tokens are base64-like, 50+ chars, dot-separated parts.
   if (!/^[A-Za-z0-9._-]{40,}$/.test(value)) throw new Error('value does not look like a Discord bot token');
-  return await addKey(repoRoot, { provider: PROVIDER, value, label: `bot-${value.slice(0, 8)}` }, by);
+  return await addKey(repoRoot, { provider: PROVIDER, value, label: 'bot-token' }, by);
 }
 
 async function tokenStatus() {
