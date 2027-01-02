@@ -143,28 +143,69 @@ export function defaultWorkerEnvConfig() {
   return structuredClone(DEFAULT_WORKER_ENV_CONFIG);
 }
 
+// A pattern is an env-var name, or a name prefix followed by `*`. The prefix
+// must be at least two characters, so `*`, `A*` or `_*` (which would match
+// everything or nearly everything) are rejected rather than honoured.
+const PATTERN_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+function invalidPattern(p) {
+  if (typeof p !== 'string' || !p) return `pattern ${JSON.stringify(p)} is not a non-empty string`;
+  const name = p.endsWith('*') ? p.slice(0, -1) : p;
+  if (!PATTERN_RE.test(name)) return `pattern ${JSON.stringify(p)} is not a variable name or NAME_* prefix`;
+  if (p.endsWith('*') && name.length < 2) return `pattern ${JSON.stringify(p)} is too broad`;
+  return null;
+}
+function invalidList(list, where) {
+  if (!Array.isArray(list)) return `${where} is not an array`;
+  for (const p of list) { const bad = invalidPattern(p); if (bad) return `${where}: ${bad}`; }
+  return null;
+}
+// Returns a reason string when the config must not be applied, else null.
+export function validateWorkerEnvConfig(cfg) {
+  if (!cfg || typeof cfg !== 'object') return 'config is not an object';
+  const bad = invalidList(cfg.default_allow, 'default_allow') || invalidList(cfg.default_deny_secrets, 'default_deny_secrets');
+  if (bad) return bad;
+  if (cfg.per_lane == null) return null;
+  if (typeof cfg.per_lane !== 'object' || Array.isArray(cfg.per_lane)) return 'per_lane is not an object';
+  for (const [lane, v] of Object.entries(cfg.per_lane)) {
+    if (!v || typeof v !== 'object') return `per_lane.${lane} is not an object`;
+    if (v.allow != null) { const b = invalidList(v.allow, `per_lane.${lane}.allow`); if (b) return b; }
+  }
+  return null;
+}
+
 // The one entry point every effectful launch uses (S02.1). It never falls
-// back to the raw parent environment: a config that cannot be read or applied
-// (a parse error, or a parseable file whose patterns are not strings, which
-// made patternMatches throw) degrades to the SHIPPED default allowlist and
-// says so in `degraded`. If even the default cannot be applied, it throws and
-// the caller must refuse to launch. Per-lane opt-ins are lost while degraded;
-// that is the safe direction.
+// back to the raw parent environment:
+//   - a config that cannot be read, or fails validateWorkerEnvConfig (wrong
+//     types, non-string or over-broad patterns), is replaced by the SHIPPED
+//     default config, and `degraded` says why. Per-lane opt-ins are lost while
+//     degraded; that is the safe direction.
+//   - the shipped secret-deny list is a floor: a valid config's own deny list
+//     is added to it, never substituted for it. Re-allowing a secret stays an
+//     explicit per-lane opt-in.
+// If even the shipped default cannot be applied it throws, and the caller must
+// refuse to launch.
 export async function resolveWorkerEnv(repoRoot, rawEnv, lane) {
   let cfg = null;
   let problem = null;
-  try { cfg = await readWorkerEnvConfig(repoRoot); } catch (err) { problem = err.message; }
+  try { cfg = await readWorkerEnvConfig(repoRoot); } catch (err) { problem = `could not be read (${err.message})`; }
   if (cfg && typeof cfg.__source === 'string' && cfg.__source.startsWith('default-on-parse-error')) {
-    problem = cfg.__source.slice('default-on-parse-error:'.length) || 'parse error';
+    problem = `could not be read (${cfg.__source.slice('default-on-parse-error:'.length) || 'parse error'})`;
+    cfg = null;
   }
   if (cfg) {
+    const bad = validateWorkerEnvConfig(cfg);
+    if (bad) { problem = `is invalid (${bad})`; cfg = null; }
+  }
+  if (cfg) {
+    const floor = DEFAULT_WORKER_ENV_CONFIG.default_deny_secrets;
+    const effective = { ...cfg, default_deny_secrets: [...new Set([...floor, ...cfg.default_deny_secrets])] };
     try {
-      const r = filterEnvForWorker(rawEnv, cfg, lane);
-      return { ...r, source: cfg.__source || 'file', degraded: problem ? `worker-env.json could not be read (${problem}); the shipped default allowlist was used` : null };
-    } catch (err) { problem = err.message; }
+      return { ...filterEnvForWorker(rawEnv, effective, lane), source: cfg.__source || 'file', degraded: null };
+    } catch (err) { problem = `could not be applied (${err.message})`; }
   }
   const r = filterEnvForWorker(rawEnv, defaultWorkerEnvConfig(), lane);
-  return { ...r, source: 'default-on-filter-error', degraded: `worker-env.json could not be applied (${problem || 'unknown error'}); the shipped default allowlist was used` };
+  const source = problem ? 'default-on-invalid-config' : 'default';
+  return { ...r, source, degraded: problem ? `worker-env.json ${problem}; the shipped default allowlist was used` : null };
 }
 
 // Convenience: add a key to a lane's allowlist.

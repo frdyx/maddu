@@ -25,7 +25,7 @@
 // Known negative: on the f2145ae source W2, R1, R2 and R3's grandchild check
 // fail — this file was run red against it before the fix.
 
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -76,8 +76,16 @@ function envCase(label, keys, extraKey) {
 
 const BAD_BUT_PARSEABLE = JSON.stringify({ schemaVersion: 1, default_deny_secrets: [5] });
 const UNPARSEABLE = '{ not json';
+// Round-2 (Codex P1): filters WITHOUT throwing, yet would pass everything.
+const NONTHROWING_WILDCARD = JSON.stringify({ schemaVersion: 1, default_allow: ['*'], default_deny_secrets: [null] });
+const BROAD_PREFIX = JSON.stringify({ schemaVersion: 1, default_allow: ['A*', 'PATH', 'Path', 'Z*'], default_deny_secrets: [] });
+// Valid config whose own deny list omits the secret and whose allowlist names
+// it: the shipped deny list is a floor, so it must still be denied.
+const DENY_OMITTED = JSON.stringify({ schemaVersion: 1, default_allow: ['PATH', 'Path', SECRET_KEY], default_deny_secrets: ['AWS_*'] });
+// Control: a legitimate per-lane opt-in must keep working.
+const LANE_OPT_IN = JSON.stringify({ schemaVersion: 1, default_allow: ['PATH', 'Path'], default_deny_secrets: ['AWS_*', SECRET_KEY], per_lane: { backend: { allow: [SECRET_KEY] } } });
 
-async function workerCase(label, cfg) {
+async function workerCase(label, cfg, { lane = null, expectSecret = false } = {}) {
   const tmp = await makeRepo(cfg);
   const out = join(tmp, 'worker-env.out.json');
   await writeFile(join(tmp, '.maddu', 'runtimes', 'envprobe.json'), JSON.stringify({
@@ -85,9 +93,14 @@ async function workerCase(label, cfg) {
     args: [join(tmp, 'env-probe.mjs'), out],
   }) + '\n');
   let err = null;
-  try { await spawnWorker(tmp, 'envprobe', { wait: true, task: 'noop' }); } catch (e) { err = e; }
+  try { await spawnWorker(tmp, 'envprobe', { wait: true, task: 'noop', lane }); } catch (e) { err = e; }
   ok(`${label}: spawnWorker did not throw`, !err, err ? err.message : '');
-  envCase(label, await keysFrom(out));
+  const keys = await keysFrom(out);
+  if (expectSecret) {
+    ok(`${label}: child ran and reported its env`, Array.isArray(keys));
+    ok(`${label}: per-lane opted-in secret present`, Array.isArray(keys) && keys.includes(SECRET_KEY));
+    ok(`${label}: unknown var still absent`, Array.isArray(keys) && !keys.includes(UNKNOWN_KEY));
+  } else envCase(label, keys);
   await rm(tmp, { recursive: true, force: true });
 }
 
@@ -142,6 +155,12 @@ async function reviewerTimeoutCase() {
     if (!gone) { try { process.kill(gpid); } catch {} }
   }
   ok(`${label}: unrelated process untouched`, alive(bystander.pid), `pid=${bystander.pid}`);
+  const evs = (await readdir(join(tmp, '.maddu', 'events'))).filter((x) => x.endsWith('.ndjson'));
+  let rev = null;
+  for (const seg of evs) for (const line of (await readFile(join(tmp, '.maddu', 'events', seg), 'utf8')).split(/\r?\n/)) {
+    if (!line.trim()) continue; try { const e = JSON.parse(line); if (e.type === 'SLICE_REVIEWED') rev = e; } catch {}
+  }
+  ok(`${label}: SLICE_REVIEWED records the tree stop`, rev?.data?.evidence?.timeoutStop?.status === 'stopped', JSON.stringify(rev?.data?.evidence?.timeoutStop || null));
   try { bystander.kill(); } catch {}
   await rm(tmp, { recursive: true, force: true }).catch(() => {});
 }
@@ -152,7 +171,27 @@ await workerCase('W2 worker parseable-but-bad config', BAD_BUT_PARSEABLE);
 await workerCase('W3 worker unparseable config', UNPARSEABLE);
 await reviewerEnvCase('R1 reviewer default config', undefined);
 await reviewerEnvCase('R2 reviewer parseable-but-bad config', BAD_BUT_PARSEABLE);
+await workerCase('W4 worker non-throwing wildcard config', NONTHROWING_WILDCARD);
+await workerCase('W5 worker over-broad prefix config', BROAD_PREFIX);
+await workerCase('W6 worker config omitting the shipped deny', DENY_OMITTED);
+await workerCase('W7 worker per-lane opt-in (control)', LANE_OPT_IN, { lane: 'backend', expectSecret: true });
+await workerCase('W8 same config, other lane (control)', LANE_OPT_IN, { lane: 'frontend' });
+await reviewerEnvCase('R4 reviewer non-throwing wildcard config', NONTHROWING_WILDCARD);
 await reviewerTimeoutCase();
+{
+  const { validateWorkerEnvConfig, defaultWorkerEnvConfig } = await import(pathToUrl(join(LIB, 'worker-env.mjs')));
+  const { seedConfigDefaults } = await import(pathToUrl(join(__dirname, '..', '..', 'commands', '_config-seed.mjs')));
+  ok('V1 shipped runtime default validates', validateWorkerEnvConfig(defaultWorkerEnvConfig()) === null);
+  const seeded = await mkdtemp(join(tmpdir(), 'maddu-s02-seed-'));
+  await mkdir(join(seeded, '.maddu', 'config'), { recursive: true });
+  try { await seedConfigDefaults(seeded); } catch {}
+  let seededCfg = null; try { seededCfg = JSON.parse(await readFile(join(seeded, '.maddu', 'config', 'worker-env.json'), 'utf8')); } catch {}
+  ok('V2 init-seeded worker-env.json validates', seededCfg && validateWorkerEnvConfig(seededCfg) === null, seededCfg ? String(validateWorkerEnvConfig(seededCfg)) : 'not seeded');
+  ok('V3 rejects ["*"]', !!validateWorkerEnvConfig({ default_allow: ['*'], default_deny_secrets: [] }));
+  ok('V4 rejects [null] deny', !!validateWorkerEnvConfig({ default_allow: [], default_deny_secrets: [null] }));
+  ok('V5 rejects per-lane "*"', !!validateWorkerEnvConfig({ default_allow: [], default_deny_secrets: [], per_lane: { x: { allow: ['*'] } } }));
+  await rm(seeded, { recursive: true, force: true });
+}
 
 console.log('');
 console.log(`launch-env-containment: ${passed} passed, ${failed} failed`);

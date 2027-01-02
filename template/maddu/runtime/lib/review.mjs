@@ -133,18 +133,39 @@ async function spawnReviewer(repoRoot, binary, args, env, timeoutMs) {
     const from = Date.now();
     const proc = spawn(binary, args, { env: { ...filtered.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: group });
     const rec = captureProc(proc.pid, { from, to: Date.now(), group });
-    let out = '', err = '', settled = false;
-    const done = (r) => { if (!settled) { settled = true; resolve(r); } };
+    let out = '', err = '', settled = false, timingOut = false;
+    // A detached POSIX reviewer no longer receives the terminal's SIGINT, so an
+    // interrupted `maddu review run` would orphan it. Same transient handlers as
+    // the doctor probe (runtimes.mjs, funnel r5 #1): kill the group, re-raise
+    // only if no other listener existed; removed on every settlement.
+    let dropSignals = () => {};
+    if (group && Number.isInteger(proc.pid)) {
+      const killGroup = () => { try { process.kill(-proc.pid, 'SIGKILL'); } catch {} };
+      const handlers = ['SIGINT', 'SIGTERM'].map((sig) => {
+        const hadOthers = process.listenerCount(sig) > 0;
+        const h = () => { killGroup(); if (!hadOthers && process.listenerCount(sig) === 0) process.kill(process.pid, sig); };
+        process.once(sig, h);
+        return [sig, h];
+      });
+      process.on('exit', killGroup);
+      dropSignals = () => { for (const [sig, h] of handlers) process.removeListener(sig, h); process.removeListener('exit', killGroup); };
+    }
+    const done = (r) => { if (!settled) { settled = true; dropSignals(); resolve(r); } };
     proc.stdout.on('data', (b) => { out += b.toString('utf8'); });
     proc.stderr.on('data', (b) => { err += b.toString('utf8'); });
     const t = setTimeout(async () => {
+      timingOut = true; // an exit caused by our own stop is still a timeout
       let stop;
       try { stop = await stopTree(proc.pid, rec); } catch (e) { stop = { status: 'failed', detail: e.message }; }
+      // stopTree signals nothing it cannot identify. If it refused or failed,
+      // the reviewer itself is still killed through its own ChildProcess handle
+      // (our unreaped child, so the pid cannot have been reused), and the
+      // outcome is recorded as not-stopped: descendants may have survived.
       if (stop.status !== 'stopped' && stop.status !== 'ended') { try { proc.kill('SIGKILL'); } catch {} }
-      done({ code: null, out, err, timedOut: true, stop: stop.status });
+      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
     }, timeoutMs);
-    proc.on('exit', (code) => { clearTimeout(t); done({ code, out, err, timedOut: false }); });
-    proc.on('error', (e) => { clearTimeout(t); done({ code: -1, out, err: err + String(e), timedOut: false }); });
+    proc.on('exit', (code) => { clearTimeout(t); if (!timingOut) done({ code, out, err, timedOut: false }); });
+    proc.on('error', (e) => { clearTimeout(t); if (!timingOut) done({ code: -1, out, err: err + String(e), timedOut: false }); });
   });
 }
 
