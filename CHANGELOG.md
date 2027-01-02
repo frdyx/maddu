@@ -11,6 +11,46 @@ narrative summary.
 
 ---
 
+## [v1.166.0] · 2027-01-02 · credentials
+
+A minor release. The device-local credential store (`maddu auth`, the
+bridge's `/bridge/auth` routes and the comms plugins) can no longer lose,
+overwrite or leak keys by accident.
+
+- **Provider ids are checked where they become a path.** 1–64 letters,
+  digits, `.`, `_` or `-`, no `..`, no Windows device names; the path
+  must stay inside `auth/`. `maddu/` and `maddu/auth/` must be real
+  directories (no link or junction) and, on POSIX, private to you. The
+  bridge answers a bad id with 400.
+- **A damaged store is never read as empty.** Unreadable, corrupt, unknown
+  shape, not a regular file, or (POSIX) readable by others: each stops with
+  its own code and nothing writes over it. Messages carry the code, never
+  content. The bridge answers 409, the CLI exits 8, `maddu auth list` shows
+  the fault per provider. Recovery is always an operator step
+  ([12-auth-and-imports.md](docs/12-auth-and-imports.md#recovery)).
+- **Writes are atomic and honest.** A private temp file, flushed, then
+  renamed. If the rename or the directory flush reports an error, the file
+  is read back: new contents mean saved, the old contents mean not saved,
+  anything else is `commit-unconfirmed`. A temp copy that cannot be removed
+  is reported by name.
+- **One writer at a time.** A per-provider lock that always names its owner;
+  only a dead owner on this machine is taken over, one taker at a time. The
+  bridge, the CLI and the comms loop no longer lose each other's updates.
+- **Every change is audited.** The change and its spine event are saved
+  together; if recording the event fails, the command says `audit-pending`
+  and the next change records it, once.
+- **No rate-limited key is handed out.** When every key is rate-limited
+  there is no active key; `GET /bridge/auth/<provider>` has a new `status`
+  field (`ready` / `all-rate-limited` with `nextReadyAt` / `no-keys`).
+- **Masks only.** Tails are derived from the value; a label or id holding
+  the value is refused or hidden; Telegram and Discord labels no longer
+  carry token material.
+
+Known limits: Windows privacy relies on the per-user `%APPDATA%` ACL, which
+Máddu does not check; Windows has no directory flush, so a power cut right
+after a change can lose that change; a process dying inside the
+lock-takeover window leaves `.steal` for the operator to delete.
+
 ## [v1.165.0] · 2027-01-02 · launch safety
 
 A minor release. Four fixes to how Máddu starts workers and commands: what
