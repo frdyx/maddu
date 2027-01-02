@@ -267,6 +267,14 @@ function splitterCases() {
   ok('S1i complete over-long line in one chunk: discarded whole', !out.includes('xxxx') && out.includes('characters discarded') && out.includes('next'), out.slice(0, 80));
   sp = mkS();
   out = sp.feed('p'.repeat(2050) + '-----BEGIN ' + 'A'.repeat(70)) + sp.feed(' PRIVATE KEY-----\n' + PEM_BODY[0] + '\n-----END ' + 'A'.repeat(70) + ' PRIVATE KEY-----\nvisible2\n') + sp.end();
+  const S1j = out;
+  sp = mkS();
+  out = sp.feed('p'.repeat(2050) + '-----BEGIN ' + 'A'.repeat(4080) + ' PRIVATE') + sp.feed(' KEY-----\n' + PEM_BODY[1] + '\n-----END PRIVATE KEY-----\nvisible3\n') + sp.end();
+  ok('S1k reviewer input: 4080-char label split across chunks: body suppressed', !out.includes(PEM_BODY[1]) && out.includes('visible3'), out.slice(-60));
+  sp = mkS();
+  out = sp.feed('r'.repeat(2050) + ' -----BEGIN PRIVATE KEY----- x -----END PRIVATE KEY----- y') + sp.feed(' more\nplain after\n') + sp.end();
+  ok('S1l discarded line that opens and closes a block: state closed after it', out.includes('plain after'), out.slice(-40));
+  out = S1j;
   ok('S1j long key label straddling chunks in a discarded line: body suppressed', !out.includes(PEM_BODY[0]) && out.includes('visible2'), out.slice(-60));
   sp = mkS();
   out = sp.feed('z'.repeat(2500) + ' -----BEGIN PRIVATE KEY-----') + sp.feed('\n' + PEM_BODY[0] + '\n-----END PRIVATE KEY-----\nvisible\n') + sp.end();

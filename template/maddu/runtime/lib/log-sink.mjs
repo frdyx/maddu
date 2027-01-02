@@ -43,10 +43,13 @@ export const LINE_MAX = 1024 * 1024;
 const PEM_BEGIN = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const PEM_END = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const PEM_MARKER = '[REDACTED:private-key-block]';
-// Carry for markers straddling two chunks while discarding. The marker grammar
-// allows any label length; a label longer than this that also straddles a
-// chunk boundary inside a discarded line is not recognised (documented limit).
-const SCAN_TAIL = 4096;
+// While discarding, key-block state is decided by the LAST complete marker
+// seen; the carry is the text after that marker, so a marker split across
+// chunks is completed on the next one. The carry is capped at CARRY_MAX, so a
+// single marker longer than 64 KiB split across chunks is the only one not
+// recognised (documented limit).
+const CARRY_MAX = 65536;
+const PEM_ANY = /-----(BEGIN|END) (?:[A-Z0-9]+ )*PRIVATE KEY-----/g;
 
 // Pure, testable core: feed(text) / end() return redacted text to write.
 export function createRedactingSplitter({ lineMax = LINE_MAX } = {}) {
@@ -78,8 +81,16 @@ export function createRedactingSplitter({ lineMax = LINE_MAX } = {}) {
   // State-only scan of discarded text (markers may straddle feeds).
   function scanDiscarded(s) {
     const t = scanTail + s;
-    segment(t, false);
-    scanTail = t.slice(-SCAN_TAIL);
+    let last = null, m;
+    PEM_ANY.lastIndex = 0;
+    while ((m = PEM_ANY.exec(t))) last = m;
+    if (last) {
+      inPem = last[1] === 'BEGIN';
+      scanTail = t.slice(last.index + last[0].length);
+    } else {
+      scanTail = t;
+    }
+    if (scanTail.length > CARRY_MAX) scanTail = scanTail.slice(-CARRY_MAX);
   }
   function line(l) {
     const wasPem = inPem;
