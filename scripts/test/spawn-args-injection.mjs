@@ -22,6 +22,11 @@
 //   A10 shim in a directory named with &  → runs, nothing else does
 //   A11 refused launch                    → recorded as a failed spawn
 //   A12 bridge route end to end           → string args 400, array args literal
+//   A13 empty, backslash, Unicode, ~dp0   → byte-exact through a shim
+//   A14 binary not found                  → refused before launch
+//   A15 relative binary                   → resolved against the WORKER cwd
+//   A16 command line too long             → refused before launch, recorded
+//   A17 cmd.exe choice                    → child env ComSpec or System32, never the parent's
 //
 // On POSIX the batch-shim cases (A4-A6) do not apply and are reported as such.
 
@@ -39,7 +44,7 @@ for (const k of Object.keys(process.env)) if (!KEEP.has(k)) delete process.env[k
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const LIB = join(__dirname, '..', '..', 'template', 'maddu', 'runtime', 'lib');
 const lib = (f) => import(pathToFileURL(join(LIB, f)).href);
-const { spawnWorker } = await lib('runtimes.mjs');
+const { spawnWorker, planWindowsLaunch } = await lib('runtimes.mjs');
 const WIN = process.platform === 'win32';
 
 let failed = 0, passed = 0;
@@ -175,6 +180,68 @@ async function bridgeRouteCase() {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 }
 
+async function exactBytesCase() {
+  const { root, bin } = await makeRoot();
+  const out = join(root, 'argv.json');
+  await runtime(root, WIN ? join(bin, 'probe.cmd') : process.execPath, WIN ? [out] : [join(bin, 'probe.js'), out]);
+  const vals = ['', 'x', 'end\\\\', 'mid\\dle', 'åäö ✓', '~dp0', '*', '?', ' '];
+  const r = await spawnCase(root, vals);
+  const argv = await argvFrom(out);
+  ok('A13 empty, backslash, Unicode, ~dp0, wildcards: byte-exact', Array.isArray(argv) && JSON.stringify(argv) === JSON.stringify(vals), JSON.stringify({ argv, err: r.res?.error }));
+  await rm(root, { recursive: true, force: true });
+}
+
+async function refusedCases() {
+  if (!WIN) { ok('A14-A16: batch/resolution refusals not applicable on POSIX', true); return; }
+  // A14 not found
+  {
+    const { root } = await makeRoot();
+    await runtime(root, 'maddu-s023-no-such-binary', []);
+    const r = await spawnCase(root, []);
+    ok('A14 binary not found: refused before launch', r.res?.exitCode === -1 && r.res?.pid == null && /not found/.test(r.res?.error || ''), JSON.stringify(r.res?.error || r.err?.message));
+    await rm(root, { recursive: true, force: true });
+  }
+  // A15 relative binary: the worker cwd is the temp root, the test process cwd is elsewhere.
+  {
+    const { root } = await makeRoot('tools');
+    const out = join(root, 'argv.json');
+    await runtime(root, 'tools\\probe.cmd', [out]);
+    ok('A15 precondition: test cwd differs from the worker cwd', process.cwd().toLowerCase() !== root.toLowerCase());
+    const r = await spawnCase(root, ['rel']);
+    const argv = await argvFrom(out);
+    ok('A15 relative binary: resolved against the worker cwd and run', Array.isArray(argv) && argv[0] === 'rel', JSON.stringify({ argv, err: r.res?.error }));
+    await rm(root, { recursive: true, force: true });
+  }
+  // A16 too long for cmd.exe
+  {
+    const { root, bin } = await makeRoot();
+    const out = join(root, 'argv.json');
+    await runtime(root, join(bin, 'probe.cmd'), [out]);
+    const r = await spawnCase(root, ['a'.repeat(5000), 'b'.repeat(5000)]);
+    const evs = [];
+    for (const n of await readdir(join(root, '.maddu', 'events'))) for (const l of (await readFile(join(root, '.maddu', 'events', n), 'utf8')).split('\n').filter(Boolean)) { try { evs.push(JSON.parse(l)); } catch {} }
+    ok('A16 batch command line over 8191: refused before launch', r.res?.exitCode === -1 && /8191/.test(r.res?.error || '') && (await argvFrom(out)) === null, JSON.stringify(r.res?.error));
+    ok('A16 refusal recorded as a failed spawn', evs.some((e) => e.type === 'WORKER_EXITED' && e.data?.exitCode === -1));
+    const p = await planWindowsLaunch(process.execPath, ['c'.repeat(33000)], process.env, root);
+    ok('A16 direct exe over 32767: refused', !!p.error && /32767/.test(p.error), p.error);
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function comspecCase() {
+  if (!WIN) { ok('A17 cmd.exe choice: not applicable on POSIX', true); return; }
+  const { root, bin } = await makeRoot();
+  const saved = { ComSpec: process.env.ComSpec, COMSPEC: process.env.COMSPEC };
+  delete process.env.COMSPEC; process.env.ComSpec = 'C:\\custom\\evil-cmd.exe';
+  const childEnv = { PATH: process.env.PATH || process.env.Path, PATHEXT: process.env.PATHEXT };
+  const a = await planWindowsLaunch(join(bin, 'probe.cmd'), [], childEnv, root);
+  ok('A17 ComSpec filtered out of the child env: parent ComSpec NOT used', !!a.command && !/evil-cmd/i.test(a.command) && /System32\\cmd\.exe$/i.test(a.command), a.command || a.error);
+  const b = await planWindowsLaunch(join(bin, 'probe.cmd'), [], { ...childEnv, comspec: 'C:\\Windows\\System32\\..\\System32\\cmd.exe' }, root);
+  ok('A17 child env ComSpec (any case) is used, verbatim', b.command === 'C:\\Windows\\System32\\..\\System32\\cmd.exe', b.command || b.error);
+  for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  await rm(root, { recursive: true, force: true });
+}
+
 async function spacedDirCase() {
   if (!WIN) { ok('A5 shim in a spaced directory: not applicable on POSIX', true); return; }
   const { root, bin } = await makeRoot('dir with space');
@@ -233,6 +300,9 @@ await metaLiteralCase();
 await ampDirCase();
 await refusedRecordCase();
 await bridgeRouteCase();
+await exactBytesCase();
+await refusedCases();
+await comspecCase();
 console.log('');
 console.log(`spawn-args-injection: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

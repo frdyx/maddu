@@ -447,26 +447,58 @@ export async function resolveCommandPathDetailed(command, env = process.env) {
 //                and NUL. Trailing backslashes are doubled so the program the
 //                shim runs (MSVCRT argv rules) does not read \" as a quote.
 //   anything else (.ps1, no extension, not found) → refused before launch.
+//
+// Resolution happens as the CHILD would see it (S02.3 r1): against the
+// worker's cwd (a relative binary or PATH entry means the worker's folder,
+// not the bridge's) and the child's filtered env only; cmd.exe is the child
+// env's ComSpec or the fixed System32 copy, never the parent's ComSpec.
+// Command lines that Windows cannot carry (cmd.exe 8191, CreateProcess
+// 32767) are refused here, so the refusal is recorded, rather than failing
+// inside a detached spawn where the error would be lost.
 const BATCH_UNSAFE = /["%!\r\n\0]/;
+export const CMD_LINE_MAX = 8191;
+export const PROCESS_LINE_MAX = 32767;
 function batchQuote(p) { return `"${p.replace(/(\\+)$/, '$1$1')}"`; }
-export async function planWindowsLaunch(binary, args = [], env = process.env) {
-  const det = await resolveCommandPathDetailed(String(binary || ''), env);
+function envGet(env, name) {
+  const want = name.toUpperCase();
+  for (const k of Object.keys(env || {})) if (k.toUpperCase() === want && typeof env[k] === 'string') return env[k];
+  return undefined;
+}
+// libuv-style quoting cost of one argv entry (upper bound).
+function argvCost(p) { return p.length + 3 + (p.match(/["\\]/g) || []).length; }
+export async function planWindowsLaunch(binary, args = [], env = process.env, cwd = process.cwd()) {
+  const bin = String(binary || '');
+  const base = cwd || process.cwd();
+  const rawPath = envGet(env, 'PATH');
+  const anchoredPath = typeof rawPath === 'string'
+    ? rawPath.split(delimiter).map((d) => (d === '' || !isAbsolute(d) ? resolvePath(base, d || '.') : d)).join(delimiter)
+    : rawPath;
+  const lookupEnv = { PATHEXT: envGet(env, 'PATHEXT'), PATH: anchoredPath };
+  const target = (bin.includes('/') || bin.includes('\\')) && !isAbsolute(bin) ? resolvePath(base, bin) : bin;
+  const det = await resolveCommandPathDetailed(target, lookupEnv);
   if (!det.path) {
     return { error: det.inconclusive
       ? `cannot resolve runtime binary '${binary}': the PATH search was inconclusive`
       : `runtime binary '${binary}' not found on PATH` };
   }
   const ext = extname(det.path).toLowerCase();
-  if (ext === '.exe' || ext === '.com') return { command: det.path, args: [...args], verbatim: false };
+  if (ext === '.exe' || ext === '.com') {
+    const cost = [det.path, ...args].map(String).reduce((n, p) => n + argvCost(p), 0);
+    if (cost > PROCESS_LINE_MAX) return { error: `refused: the command line would be about ${cost} characters; Windows allows ${PROCESS_LINE_MAX}` };
+    return { command: det.path, args: [...args], verbatim: false };
+  }
   if (ext === '.cmd' || ext === '.bat') {
     const parts = [det.path, ...args].map(String);
     const bad = parts.findIndex((p) => BATCH_UNSAFE.test(p));
     if (bad >= 0) {
       return { error: `refused: ${bad === 0 ? 'the binary path' : `argument ${bad}`} contains a character a batch shim cannot pass safely (a double quote, %, !, or a line break)` };
     }
-    const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || process.env.COMSPEC
+    const comspec = envGet(env, 'ComSpec')
       || join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', 'cmd.exe');
-    return { command: comspec, args: ['/d', '/s', '/c', `"${parts.map(batchQuote).join(' ')}"`], verbatim: true };
+    const tail = `"${parts.map(batchQuote).join(' ')}"`;
+    const len = `${comspec} /d /s /c ${tail}`.length;
+    if (len > CMD_LINE_MAX) return { error: `refused: the batch command line would be ${len} characters; cmd.exe allows ${CMD_LINE_MAX}` };
+    return { command: comspec, args: ['/d', '/s', '/c', tail], verbatim: true };
   }
   return { error: `refused: runtime binary ${det.path} has extension '${ext || '(none)'}'; only .exe, .com, .cmd and .bat start without a shell` };
 }
@@ -829,7 +861,7 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   // which Node can't exec directly. They are launched through cmd.exe with
   // every part quoted, never with `shell: true` (S02.3): see
   // planWindowsLaunch. The wrapper path is `node <wrapper-script>`, a real exe.
-  if (process.platform === 'win32' && !wrapperPath) launch = await planWindowsLaunch(r.binary, args, env);
+  if (process.platform === 'win32' && !wrapperPath) launch = await planWindowsLaunch(r.binary, args, env, cwd);
   // v1.5.0 — SECURE task delivery: an agent-supplied task is piped to the
   // worker's STDIN, never placed in argv. This is the injection-safe channel
   // (a task with shell metacharacters can't escape into the command line under
