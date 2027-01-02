@@ -483,7 +483,8 @@ function libuvArgLength(p) {
 // Room left on cmd.exe's 8191-character line for the shim's own text
 // (interpreter and script paths) once %* is expanded into it. Best-effort:
 // a shim with a longer prefix can still exceed the limit, and cmd then exits
-// non-zero ("The command line is too long"), which is reported as the exit.
+// non-zero ("The command line is too long"). In wait mode that is the reported exit
+// code; a detached launch records no exit at all, as for any detached failure.
 export const SHIM_EXPANSION_RESERVE = 1024;
 export async function planWindowsLaunch(binary, args = [], env = process.env, cwd = process.cwd()) {
   const bin = String(binary || '');
