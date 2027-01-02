@@ -231,7 +231,9 @@ function validateDoc(doc, provider) {
   for (const k of doc.keys) if (!KEY_ID_RE.test(k.id) || holdsValue(k.id)) throw bad();
   if (doc.pendingAudit !== undefined) {
     if (!Array.isArray(doc.pendingAudit)) throw bad();
-    for (const p of doc.pendingAudit) if (!validAuditEntry(p) || holdsValue(JSON.stringify(p))) throw bad();
+    // Compare each decoded string, never JSON text (escaping would hide a value with " or \).
+    const strings = (p) => [p.repoRoot, p.auditId, p.event.type, p.event.actor, ...Object.values(p.event.data)];
+    for (const p of doc.pendingAudit) if (!validAuditEntry(p) || strings(p).some(holdsValue)) throw bad();
   }
 }
 

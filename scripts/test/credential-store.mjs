@@ -464,6 +464,12 @@ console.log('S review findings, round 2');
   ok('S2 a well-formed queued entry loads', (await codeOf(auth.listKeys('q'))) === 'resolved');
   await put(entry({}, { actor: V1 }));
   ok('S2 a queued entry carrying a key value is invalid-schema', (await codeOf(auth.listKeys('q'))) === 'invalid-schema');
+  {
+    // A value with a quote or backslash must not hide behind JSON escaping.
+    const Q = 'sk-synthetic-"quote\\slash-S02A';
+    await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'q', keys: [{ id: 'key_1', value: Q }], pendingAudit: [entry({}, { actor: Q })] }));
+    ok('S2 a queued actor equal to a value with quote/backslash is invalid-schema', (await codeOf(auth.listKeys('q'))) === 'invalid-schema');
+  }
   await put(entry({}, { type: 'SLICE_STOP' }));
   ok('S2 a queued entry of another event type is invalid-schema', (await codeOf(auth.listKeys('q'))) === 'invalid-schema');
   await put(entry({ extra: 1 }));
