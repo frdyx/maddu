@@ -7,6 +7,19 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.163.2
+
+- `maddu evolve plan` may show fewer recommendations: a correction naming a
+  gate now covers its gate-flap recommendation too. It may also show one more
+  where a correction only contained a gate id inside a longer word (a note
+  about `cost-budget` no longer covers a gate named `cost`).
+- Anything that parses the recency gates' message text for "future or
+  out-of-window" should match "older than", "dated in the future" or "no valid
+  timestamp" instead.
+- The learn block in your CLAUDE.md gets a new heading the next time
+  `maddu learn` or `maddu correct resolve --prose` rewrites it; the bullets
+  are unchanged.
+
 ### v1.163.1
 
 - **`MADDU_STATE_ROOT` is refused for a checkout that doesn't belong to the

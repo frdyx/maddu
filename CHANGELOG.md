@@ -11,6 +11,34 @@ narrative summary.
 
 ---
 
+## [v1.163.2] · 2027-01-02 · what the dogfood pass found
+
+A patch. Running the corrections loop on Máddu's own spine turned up three
+places where Máddu said something other than what was true.
+
+- **One "already corrected" rule for `evolve`'s two gate detectors.** A
+  correction covers a gate when its text names the gate id as a whole token
+  (a dot or slash between two words joins them into one id, so `cost.budget`
+  doesn't name `cost`, but "the cost gate." does).
+  Before, the uncorrected-gate detector took any substring (so a correction
+  about `cost-budget` also covered a gate named `cost`) and the gate-flap
+  detector only its own exact suggested text, so one written correction
+  (`maddu correct resolve --prose`) cleared one flag and left the other.
+- **The recency gates say why a receipt doesn't count.** `self-test-recent`,
+  `project-test-recent` and `heavy-suites-recent` reported "newest receipt
+  has a future or out-of-window timestamp" for a receipt that was simply old.
+  They now say "older than 14d (78d, 2026-10-16)", "dated in the future", or
+  "no valid timestamp".
+- **The CLAUDE.md learn block's heading names both writers.** It said every
+  bullet was distilled by `maddu learn` from failed→succeeded tool calls;
+  `maddu correct resolve --prose` writes bullets there too. An existing block
+  gets the new heading the next time either command rewrites it.
+
+New test `dogfood-findings` (16 rows, 11 red before the fix);
+`p3-verification-guard`'s future-dated row now expects the new wording.
+
+---
+
 ## [v1.163.1] · 2027-01-02 · a checkout writes only its own spine
 
 A patch. `MADDU_STATE_ROOT` let any checkout write into any spine, and the learn

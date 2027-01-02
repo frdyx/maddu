@@ -75,6 +75,39 @@ function scopeOf(step) {
   return null;
 }
 
+// v1.163.2: one "already corrected" rule for the two gate detectors. A
+// correction covers a gate when its text names the gate id as a whole token —
+// not inside a longer id (`cost` is not covered by a correction about
+// `cost-budget`, nor `flappy` by one about `flappy-v2`). Before, the
+// uncorrected-gate detector took any substring and the gate-flap detector only
+// its own exact draft, so one written correction cleared one flag and not the
+// other.
+// Gate ids may hold dots (gates.mjs GATE_FILE_ID), so a dot or slash joins two
+// words into one id only when a word character is on its far side: `cost` is
+// not named by `cost.budget` or `v2/cost`, but "the cost gate." still names it.
+// Letters and digits of any script count as word characters (Codex R1), and
+// the comparison walks code points, not UTF-16 units, so a letter outside the
+// Basic Multilingual Plane is one character, never two boundaries (Codex R2).
+const WORD = /^[\p{L}\p{N}_-]$/u;
+const JOIN = /^[./]$/;
+function joinsAt(cps, i, step) {
+  const c = cps[i];
+  if (c === undefined) return false;
+  if (WORD.test(c)) return true;
+  return JOIN.test(c) && cps[i + step] !== undefined && WORD.test(cps[i + step]);
+}
+function correctionNamesGate(text, gateId) {
+  const t = Array.from(normText(text));
+  const g = Array.from(normText(gateId)); // same normalization as the prior-art texts (Codex R1)
+  if (!g.length) return false;
+  outer: for (let i = 0; i + g.length <= t.length; i++) {
+    for (let k = 0; k < g.length; k++) if (t[i + k] !== g[k]) continue outer;
+    if (!joinsAt(t, i - 1, -1) && !joinsAt(t, i + g.length, 1)) return true;
+  }
+  return false;
+}
+const priorNamesGate = (prior, gateId) => { for (const t of prior) if (correctionNamesGate(t, gateId)) return true; return false; };
+
 function meetsThreshold(occurrences) {
   if (occurrences.length < MIN_OCCURRENCES) return false;
   const scopes = new Set(occurrences.map((o) => o.scope).filter(Boolean));
@@ -138,7 +171,7 @@ function detectToolCorrections(events, stepById) {
 }
 
 // D2: GATE_RAN fail → later ok for the same gateId (workflow candidate).
-function detectGateFlaps(events, stepById, opts = {}) {
+function detectGateFlaps(events, stepById, opts = {}, prior = new Set()) {
   // Extraction shared with `maddu learn --spine` (learn-spine.mjs) — phase 4.
   // opts.isOwnRoot (v1.163.1) drops gate runs from other checkouts.
   const mined = mineGateArcs(events, { isOwnRoot: opts.isOwnRoot, rootKey: opts.rootKey });
@@ -154,6 +187,7 @@ function detectGateFlaps(events, stepById, opts = {}) {
   const candidates = [];
   for (const [gateId, flaps] of byGate) {
     if (!meetsThreshold(flaps.map((f) => ({ scope: f.scope })))) continue;
+    if (priorNamesGate(prior, gateId)) continue;
     const evidence = flaps.flatMap((f) => [f.fail.stepId, f.ok.stepId]);
     const unresolved = mined.perGate[gateId]?.unresolvedFails ?? 0;
     candidates.push(makeRec({
@@ -217,10 +251,8 @@ function detectUncorrectedGates(steps, prior) {
   const candidates = [];
   for (const [gateId, occ] of byGate) {
     if (!meetsThreshold(occ)) continue;
-    // Prior-art: any existing correction mentioning the gate id suppresses.
-    let corrected = false;
-    for (const t of prior) { if (t.includes(gateId.toLowerCase())) { corrected = true; break; } }
-    if (corrected) continue;
+    // Prior art: a correction naming the gate id (whole token) suppresses.
+    if (priorNamesGate(prior, gateId)) continue;
     candidates.push(makeRec({
       detector: 'uncorrected-gate',
       category: 'tool-pattern',
@@ -252,7 +284,7 @@ export function planEvolution(events, opts = {}) {
   const stepById = new Map(exp.steps.map((s) => [s.stepId, s]));
   const cleanEvents = evs.filter((e) => e && typeof e === 'object' && e.id);
   const d1 = detectToolCorrections(cleanEvents, stepById);
-  const d2 = detectGateFlaps(cleanEvents, stepById, opts);
+  const d2 = detectGateFlaps(cleanEvents, stepById, opts, prior);
   const d3 = detectRecurringLearnings(exp.steps);
   const d4 = detectUncorrectedGates(exp.steps, prior);
 
