@@ -7,7 +7,7 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
-### Unreleased (launch safety, S02)
+### v1.165.0
 
 - Event contract **1.26.0** (additive). `WORKER_SPAWN_INTENT` is written
   before every worker launch and shares its `id` with the `WORKER_SPAWNED`
