@@ -177,7 +177,7 @@ async function reviewerTimeoutCase() {
 // paths a real system rarely produces: listing refused, or the stop throwing.
 //   refusals >= 0 : the first N calls refuse 'cannot-list-processes', then the
 //                   real stopTree runs; refusals < 0 : every call throws.
-async function refusedStopCase(label, refusals, wantStatus, wantGrandchildGone) {
+async function refusedStopCase(label, refusals, wantStatus, wantGrandchildGone, wantCalls = null) {
   const { stopTree } = await import(pathToUrl(join(LIB, 'process-tree.mjs')));
   const tmp = await mkdtemp(join(tmpdir(), 'maddu-s02-stop-'));
   await mkdir(join(tmp, '.maddu', 'config'), { recursive: true });
@@ -190,6 +190,7 @@ async function refusedStopCase(label, refusals, wantStatus, wantGrandchildGone) 
   let calls = 0;
   const stub = async (pid, rec) => {
     calls++;
+    if (refusals === -2) return { status: 'failed', detail: 'synthetic: signals sent, still running' };
     if (refusals < 0) throw new Error('synthetic stop failure');
     if (calls <= refusals) return { status: 'refused', code: 'cannot-list-processes', detail: 'synthetic' };
     return stopTree(pid, rec);
@@ -198,6 +199,8 @@ async function refusedStopCase(label, refusals, wantStatus, wantGrandchildGone) 
   ok(`${label}: timed out`, res.timedOut === true);
   ok(`${label}: stop status ${wantStatus}`, res.stop?.status === wantStatus, JSON.stringify(res.stop));
   ok(`${label}: bounded attempts (<= 3)`, calls <= 3 && res.stop?.attempts === calls, `calls=${calls} attempts=${res.stop?.attempts}`);
+  if (wantCalls != null) ok(`${label}: exactly ${wantCalls} stop call(s), detail kept`, calls === wantCalls && /still running/.test(res.stop?.detail || ''), JSON.stringify(res.stop));
+  ok(`${label}: coverage recorded`, res.stop?.coverage === 'parent-links');
   let gpid = null; try { gpid = Number((await readFile(pidFile, 'utf8')).trim()); } catch {}
   if (Number.isInteger(gpid) && gpid > 0) {
     let gone = false;
@@ -225,6 +228,7 @@ await reviewerTimeoutCase();
 await refusedStopCase('R5 stop refused twice, then succeeds', 2, 'stopped', true);
 await refusedStopCase('R6 stop refused every time', 99, 'refused', false);
 await refusedStopCase('R7 stop throws every time', -1, 'failed', false);
+await refusedStopCase('R8 stop signalled but unconfirmed: no retry', -2, 'failed', false, 1);
 {
   const { validateWorkerEnvConfig, defaultWorkerEnvConfig } = await import(pathToUrl(join(LIB, 'worker-env.mjs')));
   const { seedConfigDefaults } = await import(pathToUrl(join(__dirname, '..', '..', 'commands', '_config-seed.mjs')));

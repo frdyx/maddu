@@ -133,12 +133,18 @@ async function readReviewPolicy(repoRoot) {
 //
 // A stop that could not list processes is retried a bounded number of times
 // BEFORE the reviewer is killed, because killing it first would orphan its
-// descendants and lose the parent links that identify them. What the stop
+// descendants and lose the parent links that identify them. 'stopped' means
+// every descendant found by following parent links is gone (coverage:
+// 'parent-links'); a grandchild reparented away before the stop is outside it.
+// What the stop
 // achieved is returned as `stop` and lands in SLICE_REVIEWED evidence; the
 // verdict on timeout stays INFO (advisory, unchanged).
 const STOP_RETRIES = 3;
 const STOP_RETRY_MS = 500;
-const RETRYABLE_STOP = (r) => r.status === 'failed' || (r.status === 'refused' && r.code === 'cannot-list-processes');
+// Retry ONLY when nothing was signalled: listing refused, or stopTree threw.
+// A 'failed' result means signals were already sent; a second call would see
+// the root gone and report 'ended', erasing the unresolved outcome (round 3).
+const RETRYABLE_STOP = (r) => r.thrown === true || (r.status === 'refused' && r.code === 'cannot-list-processes');
 
 // `deps.stopTree` is a test seam only (the refusal path cannot be provoked on
 // demand); production callers never pass it.
@@ -161,7 +167,7 @@ export async function spawnReviewer(repoRoot, binary, args, env, timeoutMs, deps
       let attempts = 0;
       for (; attempts < STOP_RETRIES; attempts++) {
         if (attempts) await new Promise((r) => setTimeout(r, retryMs));
-        try { stop = await stopTreeFn(proc.pid, rec); } catch (e) { stop = { status: 'failed', detail: e.message }; }
+        try { stop = await stopTreeFn(proc.pid, rec); } catch (e) { stop = { status: 'failed', detail: e.message, thrown: true }; }
         if (!RETRYABLE_STOP(stop)) break;
       }
       // Still not stopped: kill the reviewer itself through its ChildProcess
@@ -169,7 +175,7 @@ export async function spawnReviewer(repoRoot, binary, args, env, timeoutMs, deps
       // cannot reach a reused pid. Descendants may have survived, and the
       // recorded status says so.
       if (stop.status !== 'stopped' && stop.status !== 'ended') { try { proc.kill('SIGKILL'); } catch {} }
-      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, attempts: Math.min(attempts + 1, STOP_RETRIES), ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
+      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, attempts: Math.min(attempts + 1, STOP_RETRIES), coverage: 'parent-links', ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
     }, timeoutMs);
     proc.on('exit', (code) => { clearTimeout(t); if (!timingOut) done({ code, out, err, timedOut: false }); });
     proc.on('error', (e) => { clearTimeout(t); if (!timingOut) done({ code: -1, out, err: err + String(e), timedOut: false }); });
