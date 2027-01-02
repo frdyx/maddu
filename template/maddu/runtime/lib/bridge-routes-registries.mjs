@@ -154,8 +154,8 @@ export async function routeRuntimes({ req, res, path, repoRoot }) {
 // non-string element, a line break or NUL, or an oversized list is refused
 // with 400 before anything is spawned. Shell safety itself lives in
 // runtimes.planWindowsLaunch; this only pins the shape.
-export const SPAWN_ARGS_MAX = 256;
-export const SPAWN_ARG_MAX_CHARS = 8192;
+const SPAWN_ARGS_MAX = 256;
+const SPAWN_ARG_MAX_CHARS = 8192;
 export function validateSpawnArgs(raw) {
   if (raw === undefined || raw === null) return { ok: true, args: [] };
   if (!Array.isArray(raw)) return { ok: false, error: 'args must be an array of strings' };

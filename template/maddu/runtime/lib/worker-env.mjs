@@ -55,7 +55,7 @@ export async function readWorkerEnvConfig(repoRoot) {
 
 // Sync twin (S02.2): success-condition verify runs inside a sync evaluator.
 // The async reader above delegates here so there is one normalization.
-export function readWorkerEnvConfigSync(repoRoot) {
+function readWorkerEnvConfigSync(repoRoot) {
   const p = configPath(repoRoot);
   if (!existsSync(p)) {
     return { ...structuredClone(DEFAULT_WORKER_ENV_CONFIG), __source: 'default' };
@@ -219,7 +219,7 @@ export async function resolveWorkerEnv(repoRoot, rawEnv, lane) {
   return resolveWorkerEnvSync(repoRoot, rawEnv, lane);
 }
 
-export function resolveWorkerEnvSync(repoRoot, rawEnv, lane) {
+function resolveWorkerEnvSync(repoRoot, rawEnv, lane) {
   let cfg = null;
   let problem = null;
   try { cfg = readWorkerEnvConfigSync(repoRoot); } catch (err) { problem = `could not be read (${err.message})`; }
@@ -254,7 +254,7 @@ export function resolveWorkerEnvSync(repoRoot, rawEnv, lane) {
 // its own checkout and session instead of writing to the caller's spine or
 // acting as the caller's session. Policy is read from `repoRoot`, which must be
 // the real (trusted) root, never a replay clone.
-export const COMMAND_PURPOSES = Object.freeze(['@checks', '@replay', '@goal-verify']);
+const COMMAND_PURPOSES = Object.freeze(['@checks', '@replay', '@goal-verify']);
 const COMMAND_ENV_SCRUB = [
   'MADDU_SESSION_ID', 'MADDU_PARENT_SESSION_ID', 'MADDU_WORKER_ID', 'MADDU_SLICE_ID',
   'MADDU_SLICE_EVENT_ID', 'MADDU_LANE', 'MADDU_REPO_ROOT', 'MADDU_STATE_ROOT',
@@ -281,10 +281,6 @@ export function defaultCommandEnv(rawEnv) {
   const r = filterEnvForWorker(rawEnv, defaultWorkerEnvConfig(), null);
   for (const k of scrubKeys(r.env)) delete r.env[k];
   return r.env;
-}
-
-export async function resolveCommandEnv(repoRoot, rawEnv, purpose) {
-  return resolveCommandEnvSync(repoRoot, rawEnv, purpose);
 }
 
 // Convenience: add a key to a lane's allowlist.
