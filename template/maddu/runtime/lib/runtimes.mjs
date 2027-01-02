@@ -433,6 +433,44 @@ export async function resolveCommandPathDetailed(command, env = process.env) {
   return { path: null, inconclusive: sawError };
 }
 
+// S02.3 — how a worker binary starts on Windows WITHOUT a shell parsing its
+// arguments. Until S02.3 the direct-binary path used `shell: true`, so Node
+// joined binary + args into one raw cmd.exe line: an argument from
+// POST /bridge/runtimes/<name>/spawn such as `x&calc` ran a second command,
+// `%VAR%` expanded, and spaced values split.
+//   .exe/.com  → spawned directly; libuv quotes each argument.
+//   .cmd/.bat  → cmd.exe /d /s /c "<every part quoted>" under
+//                windowsVerbatimArguments (same scheme as probeRuntime).
+//                Inside quotes & | < > ^ ( ) are literal. What cannot be
+//                represented is refused, never interpolated: a double quote,
+//                % (expands even quoted), ! (delayed expansion), line breaks
+//                and NUL. Trailing backslashes are doubled so the program the
+//                shim runs (MSVCRT argv rules) does not read \" as a quote.
+//   anything else (.ps1, no extension, not found) → refused before launch.
+const BATCH_UNSAFE = /["%!\r\n\0]/;
+function batchQuote(p) { return `"${p.replace(/(\\+)$/, '$1$1')}"`; }
+export async function planWindowsLaunch(binary, args = [], env = process.env) {
+  const det = await resolveCommandPathDetailed(String(binary || ''), env);
+  if (!det.path) {
+    return { error: det.inconclusive
+      ? `cannot resolve runtime binary '${binary}': the PATH search was inconclusive`
+      : `runtime binary '${binary}' not found on PATH` };
+  }
+  const ext = extname(det.path).toLowerCase();
+  if (ext === '.exe' || ext === '.com') return { command: det.path, args: [...args], verbatim: false };
+  if (ext === '.cmd' || ext === '.bat') {
+    const parts = [det.path, ...args].map(String);
+    const bad = parts.findIndex((p) => BATCH_UNSAFE.test(p));
+    if (bad >= 0) {
+      return { error: `refused: ${bad === 0 ? 'the binary path' : `argument ${bad}`} contains a character a batch shim cannot pass safely (a double quote, %, !, or a line break)` };
+    }
+    const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || process.env.COMSPEC
+      || join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', 'cmd.exe');
+    return { command: comspec, args: ['/d', '/s', '/c', `"${parts.map(batchQuote).join(' ')}"`], verbatim: true };
+  }
+  return { error: `refused: runtime binary ${det.path} has extension '${ext || '(none)'}'; only .exe, .com, .cmd and .bat start without a shell` };
+}
+
 export async function resolveCommandPath(command, env = process.env) {
   return (await resolveCommandPathDetailed(command, env)).path;
 }
@@ -778,21 +816,20 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   // The wrapper tees stdout transparently to the same log fd while
   // parsing token-usage frames out of the provider stream.
   const wrapperPath = wrapperPathFor(r);
-  const spawnBinary = wrapperPath ? process.execPath : r.binary;
-  const spawnArgs = wrapperPath ? [wrapperPath, r.binary, ...args] : args;
+  let launch = wrapperPath
+    ? { command: process.execPath, args: [wrapperPath, r.binary, ...args], verbatim: false }
+    : { command: r.binary, args, verbatim: false };
   // v1.5.0 — wait mode. Synchronous drivers (the coordinator, a team
   // fan-out) need to spawn a worker and await its exit to use the exit code
   // as the phase/lane result. In that mode we do NOT detach/unref, and we
   // emit a real WORKER_EXITED on completion (not just on spawn error). The
   // default (fire-and-forget, detached) path is unchanged.
   const waitForExit = !!opts.wait;
-  // Windows: runtime binaries are usually .cmd/.ps1 shims (claude, codex, npm),
-  // which Node's spawn can't exec without a shell. Use shell:true on win32 for
-  // the DIRECT binary path — but NOT when a wrapper is used, since that path is
-  // `node <wrapper-script>` (node is a real exe) and the wrapper/cwd paths often
-  // contain spaces that shell-quoting would mangle. Mirrors the npm-family
-  // shell:true fix (v1.1.1) for the worker-spawn path.
-  const useShell = process.platform === 'win32' && !wrapperPath;
+  // Windows: runtime binaries are usually .cmd shims (claude, codex, npm),
+  // which Node can't exec directly. They are launched through cmd.exe with
+  // every part quoted, never with `shell: true` (S02.3): see
+  // planWindowsLaunch. The wrapper path is `node <wrapper-script>`, a real exe.
+  if (process.platform === 'win32' && !wrapperPath) launch = await planWindowsLaunch(r.binary, args, env);
   // v1.5.0 — SECURE task delivery: an agent-supplied task is piped to the
   // worker's STDIN, never placed in argv. This is the injection-safe channel
   // (a task with shell metacharacters can't escape into the command line under
@@ -801,9 +838,11 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   const taskStdin = (typeof opts.task === 'string' && opts.task.length > 0) ? opts.task : null;
   let exitPromise = null;
   try {
+    if (launch.error) throw new Error(launch.error);
     const launchFrom = Date.now();
-    child = spawn(spawnBinary, spawnArgs, {
-      cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', logFh.fd, logFh.fd], detached: !waitForExit, shell: useShell
+    child = spawn(launch.command, launch.args, {
+      cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', logFh.fd, logFh.fd], detached: !waitForExit,
+      shell: false, windowsVerbatimArguments: launch.verbatim
     });
     pid = child.pid;
     // Launch record, so a later `worker kill` can prove the pid is still ours.

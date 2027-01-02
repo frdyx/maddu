@@ -119,11 +119,13 @@ export async function routeRuntimes({ req, res, path, repoRoot }) {
       const body = (await readBody(req)) || {};
       const sidr = readBodySessionId(body, { required: false });
       if (!sidr.ok) return reply(res, sidr.status, { error: sidr.error });
+      const av = validateSpawnArgs(body.args);
+      if (!av.ok) return reply(res, 400, { error: av.error });
       try {
         const out = await spawnWorker(repoRoot, name, {
           session: sidr.sessionId,
           lane: body.lane || null,
-          extraArgs: body.args || [],
+          extraArgs: av.args,
           // Workers always run with cwd = the workspace's repoRoot so they
           // act on the correct .maddu/ regardless of where the bridge booted.
           cwd: repoRoot,
@@ -145,4 +147,24 @@ export async function routeRuntimes({ req, res, path, repoRoot }) {
     }
   }
   return false;
+}
+
+// S02.3 — POST /bridge/runtimes/<name>/spawn `args`: an array of plain strings
+// or nothing. A string (which would have been spread into characters), a
+// non-string element, a line break or NUL, or an oversized list is refused
+// with 400 before anything is spawned. Shell safety itself lives in
+// runtimes.planWindowsLaunch; this only pins the shape.
+export const SPAWN_ARGS_MAX = 256;
+export const SPAWN_ARG_MAX_CHARS = 8192;
+export function validateSpawnArgs(raw) {
+  if (raw === undefined || raw === null) return { ok: true, args: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: 'args must be an array of strings' };
+  if (raw.length > SPAWN_ARGS_MAX) return { ok: false, error: `args has ${raw.length} entries (max ${SPAWN_ARGS_MAX})` };
+  for (let i = 0; i < raw.length; i++) {
+    const a = raw[i];
+    if (typeof a !== 'string') return { ok: false, error: `args[${i}] is not a string` };
+    if (a.length > SPAWN_ARG_MAX_CHARS) return { ok: false, error: `args[${i}] is longer than ${SPAWN_ARG_MAX_CHARS} characters` };
+    if (/[\r\n\0]/.test(a)) return { ok: false, error: `args[${i}] contains a line break or NUL` };
+  }
+  return { ok: true, args: [...raw] };
 }
