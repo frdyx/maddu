@@ -147,11 +147,14 @@ export function defaultWorkerEnvConfig() {
 // must be at least two characters, so `*`, `A*` or `_*` (which would match
 // everything or nearly everything) are rejected rather than honoured.
 const PATTERN_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+function describe(p) {
+  try { const s = JSON.stringify(p); return s === undefined ? String(typeof p) : s.slice(0, 60); } catch { return typeof p; }
+}
 function invalidPattern(p) {
-  if (typeof p !== 'string' || !p) return `pattern ${JSON.stringify(p)} is not a non-empty string`;
+  if (typeof p !== 'string' || !p) return `pattern ${describe(p)} is not a non-empty string`;
   const name = p.endsWith('*') ? p.slice(0, -1) : p;
-  if (!PATTERN_RE.test(name)) return `pattern ${JSON.stringify(p)} is not a variable name or NAME_* prefix`;
-  if (p.endsWith('*') && name.length < 2) return `pattern ${JSON.stringify(p)} is too broad`;
+  if (!PATTERN_RE.test(name)) return `pattern ${describe(p)} is not a variable name or NAME_* prefix`;
+  if (p.endsWith('*') && name.length < 2) return `pattern ${describe(p)} is too broad`;
   return null;
 }
 function invalidList(list, where) {
@@ -193,7 +196,8 @@ export async function resolveWorkerEnv(repoRoot, rawEnv, lane) {
     cfg = null;
   }
   if (cfg) {
-    const bad = validateWorkerEnvConfig(cfg);
+    let bad;
+    try { bad = validateWorkerEnvConfig(cfg); } catch (err) { bad = `could not be checked (${err.message})`; }
     if (bad) { problem = `is invalid (${bad})`; cfg = null; }
   }
   if (cfg) {

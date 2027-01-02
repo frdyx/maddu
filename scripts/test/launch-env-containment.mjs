@@ -34,10 +34,18 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const LIB = join(__dirname, '..', '..', 'template', 'maddu', 'runtime', 'lib');
 const { spawnWorker } = await import(pathToUrl(join(LIB, 'runtimes.mjs')));
-const { runSliceReview } = await import(pathToUrl(join(LIB, 'review.mjs')));
+const { runSliceReview, spawnReviewer } = await import(pathToUrl(join(LIB, 'review.mjs')));
 const { append } = await import(pathToUrl(join(LIB, 'spine.mjs')));
 
 function pathToUrl(p) { return new URL(`file:///${p.replace(/\\/g, '/').replace(/^\/+/, '')}`).href; }
+
+// Synthetic environment (review round 2): before anything is launched, this
+// process's environment is cut down to what node needs to start, so no real
+// secret of the operator's can reach any child this fixture starts, whatever
+// the code under test does.
+const KEEP = new Set(['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'windir', 'COMSPEC', 'ComSpec', 'PATHEXT',
+  'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SYSTEMDRIVE', 'SystemDrive']);
+for (const k of Object.keys(process.env)) if (!KEEP.has(k)) delete process.env[k];
 
 // Synthetic markers only. One matches the shipped secret-deny list, one matches
 // nothing (default-deny), one is on the default allowlist.
@@ -165,6 +173,42 @@ async function reviewerTimeoutCase() {
   await rm(tmp, { recursive: true, force: true }).catch(() => {});
 }
 
+// Drives spawnReviewer directly with a stopTree stub (the seam) to reach the
+// paths a real system rarely produces: listing refused, or the stop throwing.
+//   refusals >= 0 : the first N calls refuse 'cannot-list-processes', then the
+//                   real stopTree runs; refusals < 0 : every call throws.
+async function refusedStopCase(label, refusals, wantStatus, wantGrandchildGone) {
+  const { stopTree } = await import(pathToUrl(join(LIB, 'process-tree.mjs')));
+  const tmp = await mkdtemp(join(tmpdir(), 'maddu-s02-stop-'));
+  await mkdir(join(tmp, '.maddu', 'config'), { recursive: true });
+  const pidFile = join(tmp, 'grandchild.pid');
+  const script = join(tmp, 'hang.mjs');
+  await writeFile(script,
+    "import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\n" +
+    "const g = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 120000)'], { stdio: 'ignore', detached: true }); g.unref();\n" +
+    `writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));\n` + "setTimeout(() => {}, 120000);\n");
+  let calls = 0;
+  const stub = async (pid, rec) => {
+    calls++;
+    if (refusals < 0) throw new Error('synthetic stop failure');
+    if (calls <= refusals) return { status: 'refused', code: 'cannot-list-processes', detail: 'synthetic' };
+    return stopTree(pid, rec);
+  };
+  const res = await spawnReviewer(tmp, process.execPath, [script], {}, 2500, { stopTree: stub, retryMs: 50 });
+  ok(`${label}: timed out`, res.timedOut === true);
+  ok(`${label}: stop status ${wantStatus}`, res.stop?.status === wantStatus, JSON.stringify(res.stop));
+  ok(`${label}: bounded attempts (<= 3)`, calls <= 3 && res.stop?.attempts === calls, `calls=${calls} attempts=${res.stop?.attempts}`);
+  let gpid = null; try { gpid = Number((await readFile(pidFile, 'utf8')).trim()); } catch {}
+  if (Number.isInteger(gpid) && gpid > 0) {
+    let gone = false;
+    for (let i = 0; i < 20 && !gone; i++) { if (!alive(gpid)) gone = true; else await sleep(250); }
+    if (wantGrandchildGone) ok(`${label}: grandchild stopped`, gone, `pid=${gpid}`);
+    else ok(`${label}: record admits descendants may survive (status not 'stopped')`, res.stop?.status !== 'stopped');
+    if (!gone) { try { process.kill(gpid); } catch {} }
+  } else ok(`${label}: grandchild pid recorded`, false);
+  await rm(tmp, { recursive: true, force: true }).catch(() => {});
+}
+
 console.log('launch-env-containment (S02.1)');
 await workerCase('W1 worker default config', undefined);
 await workerCase('W2 worker parseable-but-bad config', BAD_BUT_PARSEABLE);
@@ -178,6 +222,9 @@ await workerCase('W7 worker per-lane opt-in (control)', LANE_OPT_IN, { lane: 'ba
 await workerCase('W8 same config, other lane (control)', LANE_OPT_IN, { lane: 'frontend' });
 await reviewerEnvCase('R4 reviewer non-throwing wildcard config', NONTHROWING_WILDCARD);
 await reviewerTimeoutCase();
+await refusedStopCase('R5 stop refused twice, then succeeds', 2, 'stopped', true);
+await refusedStopCase('R6 stop refused every time', 99, 'refused', false);
+await refusedStopCase('R7 stop throws every time', -1, 'failed', false);
 {
   const { validateWorkerEnvConfig, defaultWorkerEnvConfig } = await import(pathToUrl(join(LIB, 'worker-env.mjs')));
   const { seedConfigDefaults } = await import(pathToUrl(join(__dirname, '..', '..', 'commands', '_config-seed.mjs')));

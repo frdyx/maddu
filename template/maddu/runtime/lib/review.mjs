@@ -123,46 +123,53 @@ async function readReviewPolicy(repoRoot) {
 // S02.1: the reviewer gets the same filtered environment as a worker (never
 // the raw parent env), and a timeout stops the reviewer's whole process tree
 // through process-tree.stopTree, which checks identity before signalling.
-// The verdict on timeout stays INFO (advisory, unchanged); `stop` records what
-// the tree stop achieved so a caller can tell a clean stop from a leak.
-async function spawnReviewer(repoRoot, binary, args, env, timeoutMs) {
+//
+// The reviewer is NOT detached: it stays in Maddu's own process group, as it
+// always has, so the terminal's Ctrl-C / hangup and the parent's exit reach it
+// with no handlers of ours (review round 2: detaching it made every one of those
+// a handler race). stopTree follows parent links, so descendants are found
+// without a group; a descendant that reparents itself before the stop is not
+// (the documented limit of process-tree.mjs).
+//
+// A stop that could not list processes is retried a bounded number of times
+// BEFORE the reviewer is killed, because killing it first would orphan its
+// descendants and lose the parent links that identify them. What the stop
+// achieved is returned as `stop` and lands in SLICE_REVIEWED evidence; the
+// verdict on timeout stays INFO (advisory, unchanged).
+const STOP_RETRIES = 3;
+const STOP_RETRY_MS = 500;
+const RETRYABLE_STOP = (r) => r.status === 'failed' || (r.status === 'refused' && r.code === 'cannot-list-processes');
+
+// `deps.stopTree` is a test seam only (the refusal path cannot be provoked on
+// demand); production callers never pass it.
+export async function spawnReviewer(repoRoot, binary, args, env, timeoutMs, deps = {}) {
+  const stopTreeFn = deps.stopTree || stopTree;
+  const retryMs = Number.isFinite(deps.retryMs) ? deps.retryMs : STOP_RETRY_MS;
   const filtered = await resolveWorkerEnv(repoRoot, process.env, null);
   if (filtered.degraded) process.stderr.write(`maddu: ${filtered.degraded}\n`);
   return new Promise((resolve) => {
-    const group = process.platform !== 'win32';
     const from = Date.now();
-    const proc = spawn(binary, args, { env: { ...filtered.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: group });
-    const rec = captureProc(proc.pid, { from, to: Date.now(), group });
+    const proc = spawn(binary, args, { env: { ...filtered.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const rec = captureProc(proc.pid, { from, to: Date.now(), group: false });
     let out = '', err = '', settled = false, timingOut = false;
-    // A detached POSIX reviewer no longer receives the terminal's SIGINT, so an
-    // interrupted `maddu review run` would orphan it. Same transient handlers as
-    // the doctor probe (runtimes.mjs, funnel r5 #1): kill the group, re-raise
-    // only if no other listener existed; removed on every settlement.
-    let dropSignals = () => {};
-    if (group && Number.isInteger(proc.pid)) {
-      const killGroup = () => { try { process.kill(-proc.pid, 'SIGKILL'); } catch {} };
-      const handlers = ['SIGINT', 'SIGTERM'].map((sig) => {
-        const hadOthers = process.listenerCount(sig) > 0;
-        const h = () => { killGroup(); if (!hadOthers && process.listenerCount(sig) === 0) process.kill(process.pid, sig); };
-        process.once(sig, h);
-        return [sig, h];
-      });
-      process.on('exit', killGroup);
-      dropSignals = () => { for (const [sig, h] of handlers) process.removeListener(sig, h); process.removeListener('exit', killGroup); };
-    }
-    const done = (r) => { if (!settled) { settled = true; dropSignals(); resolve(r); } };
+    const done = (r) => { if (!settled) { settled = true; resolve(r); } };
     proc.stdout.on('data', (b) => { out += b.toString('utf8'); });
     proc.stderr.on('data', (b) => { err += b.toString('utf8'); });
     const t = setTimeout(async () => {
       timingOut = true; // an exit caused by our own stop is still a timeout
-      let stop;
-      try { stop = await stopTree(proc.pid, rec); } catch (e) { stop = { status: 'failed', detail: e.message }; }
-      // stopTree signals nothing it cannot identify. If it refused or failed,
-      // the reviewer itself is still killed through its own ChildProcess handle
-      // (our unreaped child, so the pid cannot have been reused), and the
-      // outcome is recorded as not-stopped: descendants may have survived.
+      let stop = { status: 'failed', detail: 'not attempted' };
+      let attempts = 0;
+      for (; attempts < STOP_RETRIES; attempts++) {
+        if (attempts) await new Promise((r) => setTimeout(r, retryMs));
+        try { stop = await stopTreeFn(proc.pid, rec); } catch (e) { stop = { status: 'failed', detail: e.message }; }
+        if (!RETRYABLE_STOP(stop)) break;
+      }
+      // Still not stopped: kill the reviewer itself through its ChildProcess
+      // handle. Node signals only a child it has not yet seen exit, so this
+      // cannot reach a reused pid. Descendants may have survived, and the
+      // recorded status says so.
       if (stop.status !== 'stopped' && stop.status !== 'ended') { try { proc.kill('SIGKILL'); } catch {} }
-      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
+      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, attempts: Math.min(attempts + 1, STOP_RETRIES), ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
     }, timeoutMs);
     proc.on('exit', (code) => { clearTimeout(t); if (!timingOut) done({ code, out, err, timedOut: false }); });
     proc.on('error', (e) => { clearTimeout(t); if (!timingOut) done({ code: -1, out, err: err + String(e), timedOut: false }); });
