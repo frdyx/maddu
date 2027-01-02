@@ -19,6 +19,7 @@ import {
   workerIdFromEnv,
   sessionIdFromEnv,
   modelHintFromEnv,
+  teeWrite, exitAfterFlush,
 } from './_wrapper-common.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,7 +57,7 @@ function main() {
   }
 
   // Tee stdout unchanged; we don't try to parse Gemini output today.
-  child.stdout.on('data', (chunk) => { process.stdout.write(chunk); });
+  child.stdout.on('data', (chunk) => { teeWrite(child.stdout, chunk); });
 
   child.on('error', (err) => {
     process.stderr.write(`gemini-wrapper: child error: ${err.message}\n`);
@@ -81,6 +82,6 @@ function main() {
     } catch (err) {
       await logWrapperError(repoRoot, workerId, `appendTokenUsage(count-only) failed: ${err.message}`);
     }
-    process.exit(code ?? 0);
+    exitAfterFlush(code ?? 0);
   });
 }

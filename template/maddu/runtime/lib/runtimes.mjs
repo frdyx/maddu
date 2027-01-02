@@ -43,6 +43,7 @@ const BUILTIN_WRAPPERS = {
 
 // S02.4 — the redacting log writer every spawned worker's output goes through.
 const LOG_SINK_PATH = join(dirname(fileURLToPath(import.meta.url)), 'log-sink.mjs');
+const SINK_READY_MS = 10000;
 
 function wrapperPathFor(descriptor) {
   if (!descriptor) return null;
@@ -923,11 +924,24 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
     // of the log file, which redacts before anything reaches disk. It runs
     // detached alongside a fire-and-forget worker and ends when every writer
     // has closed the pipe. If it cannot start, the worker is not launched.
-    sink = spawn(process.execPath, [LOG_SINK_PATH, logPath], {
-      stdio: ['pipe', 'ignore', 'ignore'], detached: !waitForExit, windowsHide: true
+    sink = spawn(process.execPath, [opts.deps?.sinkPath || LOG_SINK_PATH, logPath], {
+      stdio: ['pipe', 'pipe', 'ignore'], detached: !waitForExit, windowsHide: true
     });
     sinkDone = new Promise((resolve) => { sink.on('exit', resolve); sink.on('error', resolve); });
-    if (!sink.pid || !sink.stdin) throw new Error('the log sink could not start');
+    // Ready means the sink has the log file open (S02.4 r1): a process id
+    // alone is not readiness. No "ready" within the bound → no launch.
+    const ready = await new Promise((resolve) => {
+      let got = '';
+      const t = setTimeout(() => resolve(false), SINK_READY_MS);
+      sink.stdout.on('data', (d) => { got += d; if (got.includes('ready\n')) { clearTimeout(t); resolve(true); } });
+      sink.on('exit', () => { clearTimeout(t); resolve(false); });
+      sink.on('error', () => { clearTimeout(t); resolve(false); });
+    });
+    try { sink.stdout.destroy(); } catch {}
+    if (!ready || !sink.stdin) {
+      try { sink.kill(); } catch {}
+      throw new Error('the log sink did not become ready (could it open the log file?); the worker was not launched');
+    }
     const launchFrom = Date.now();
     child = spawn(launch.command, launch.args, {
       cwd, env, stdio: [taskStdin ? 'pipe' : 'ignore', sink.stdin, sink.stdin], detached: !waitForExit,
@@ -978,20 +992,30 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
     // S02.4 — launched, but the spine does not know it. A live unrecorded
     // worker is what intent-first exists to prevent, so stop it, then record
     // why (best-effort: the spine may still be failing).
+    // Only a confirmed tree stop is recorded as an exit (S02.4 r1). Anything
+    // else stays unresolved on the record (WORKER_KILL_FAILED, unresolved):
+    // the worker reads as 'unconfirmed' with processes possibly left, never
+    // as exited.
     let stop = null;
     if (pid) {
-      try { stop = await stopTreeBounded(pid, proc); } catch (e) { stop = { status: 'refused', detail: e.message }; }
-      if (stop.status !== 'stopped' && stop.status !== 'ended') { try { child.kill('SIGKILL'); } catch {} }
+      try { stop = await stopTreeBounded(pid, proc, opts.deps?.stopTree ? { stop: opts.deps.stopTree } : undefined); } catch (e) { stop = { status: 'refused', code: 'stop-threw', detail: e.message }; }
+      // Last resort on the root only, through our own handle; not a claim.
+      if (stop.status !== 'stopped') { try { child.kill('SIGKILL'); } catch {} }
     }
+    const confirmed = !pid || stop.status === 'stopped';
     const how = !pid ? 'no process had started'
-      : stop.status === 'stopped' ? 'the process was stopped'
+      : stop.status === 'stopped' ? 'the process tree was stopped'
       : stop.status === 'ended' ? 'the process had already exited; its descendants were not confirmed stopped'
       : `the process was NOT confirmed stopped (${stop.status}${stop.code ? ` ${stop.code}` : ''})`;
     const reason = `launched, but the spawn record was not written (${err.message}); ${how}`;
     try {
-      await record(repoRoot, { type: EVENT_TYPES.WORKER_EXITED, actor: null, lane: null, data: { id: workerId, exitCode: -1, reason, runtime: name, sessionId: effectiveSession } });
+      if (confirmed) {
+        await record(repoRoot, { type: EVENT_TYPES.WORKER_EXITED, actor: null, lane: null, data: { id: workerId, exitCode: -1, reason, runtime: name, sessionId: effectiveSession } });
+      } else {
+        await record(repoRoot, { type: EVENT_TYPES.WORKER_KILL_FAILED, actor: null, lane: null, data: { id: workerId, code: String(stop.code || stop.status || 'unconfirmed'), detail: reason.slice(0, 500), unresolved: true } });
+      }
     } catch {}
-    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop };
+    return { workerId, pid, log: logPath, error: reason, exitCode: -1, stop, unresolved: !confirmed };
   }
   // v1.2.0 Phase 2 — WORKER_ENV_FILTERED event records what was allowed
   // and denied for this spawn. Denied list is KEYS ONLY — never values —

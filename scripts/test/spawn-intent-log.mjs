@@ -19,7 +19,11 @@
 //   L3 private-key block over chunks → body absent, one marker
 //   L4 UTF-8 split across chunks   → intact
 //   L5 fire-and-forget worker      → log redacted after the caller returns
-//   S1-S4 splitter unit cases      → long line flush keeps a token whole; cap; end of stream
+//   I5 cleanup not confirmed       → unresolved on record (WORKER_KILL_FAILED), never 'exited'
+//   I6 sink not ready              → no worker launched
+//   L6 caller exits at once        → detached worker's log still written, redacted
+//   L7 descendant holds the pipe   → its later output is redacted too
+//   S1-S8 splitter/sink unit cases → over-long line, key/value context, key blocks, cap, unwritable log
 
 import { mkdtemp, mkdir, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -149,7 +153,9 @@ async function logCase() {
   ].join('\n');
   await runtime(root, script);
   const res = await spawnWorker(root, 'w', { wait: true, task: 'n', cwd: root });
-  const log = await waitFor(async () => { const l = await logOf(res); return l && l.includes('utf8') ? l : null; }, 8000) || (await logOf(res)) || '';
+  // Read at once: wait mode must return only after the sink has flushed.
+  const log = (await logOf(res)) || '';
+  ok('L0 wait mode: log complete when spawnWorker returns', log.includes('utf8 åäö ✓'), String(log.length));
   ok('L1 stdout secret not in the log', !log.includes(TOK) && /plain \[REDACTED/.test(log), log.split('\n')[0]);
   ok('L1 stderr secret not in the log', !log.includes(TOK2) && /stderr \[REDACTED/.test(log));
   ok('L2 secret split across writes: redacted', !log.includes(TOK.slice(0, 12) + TOK.slice(12)) && !log.includes(TOK.slice(12)) && /split \[REDACTED/.test(log));
@@ -169,15 +175,84 @@ async function detachedLogCase() {
   await rm(root, { recursive: true, force: true }).catch(() => {});
 }
 
+async function cleanupUnconfirmedCase() {
+  const root = await makeRoot();
+  const pidFile = join(root, 'pid.txt');
+  await runtime(root, `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(()=>{}, 120000);`);
+  const failing = async (r, ev) => { if (ev.type === 'WORKER_SPAWNED') throw new Error('append failed (synthetic)'); return spine.append(r, ev); };
+  const res = await spawnWorker(root, 'w', { task: 'n', cwd: root, deps: { append: failing, stopTree: async () => ({ status: 'refused', code: 'synthetic-refusal' }) } });
+  const evs = await events(root);
+  ok('I5 cleanup not confirmed: result says unresolved', res?.unresolved === true && /NOT confirmed/.test(res?.error || ''), res?.error);
+  ok('I5 cleanup not confirmed: no WORKER_EXITED written', !evs.some((e) => e.type === 'WORKER_EXITED'));
+  const kf = evs.find((e) => e.type === 'WORKER_KILL_FAILED');
+  ok('I5 cleanup not confirmed: WORKER_KILL_FAILED unresolved', kf?.data?.unresolved === true && kf?.data?.code === 'synthetic-refusal', JSON.stringify(kf?.data || null));
+  const w = ((await project(root)).workers || []).find((x) => x.id === res.workerId);
+  ok('I5 projection: still unconfirmed with unresolved processes', w?.status === 'unconfirmed' && w?.killFailed?.unresolved === true, JSON.stringify({ s: w?.status, k: w?.killFailed }));
+  const pid = Number(await readFile(pidFile, 'utf8').catch(() => 0)) || res.pid;
+  if (pid && alive(pid)) { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }); else try { process.kill(pid, 'SIGKILL'); } catch {} }
+  await rm(root, { recursive: true, force: true }).catch(() => {});
+}
+
+async function sinkNotReadyCase() {
+  const root = await makeRoot();
+  const marker = join(root, 'RAN.txt');
+  await runtime(root, `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x');`);
+  const bad = join(root, 'bad-sink.mjs');
+  await writeFile(bad, 'process.exit(3);\n');
+  const res = await spawnWorker(root, 'w', { wait: true, task: 'n', cwd: root, deps: { sinkPath: bad } });
+  await sleep(1000);
+  ok('I6 sink not ready: worker not launched', !existsSync(marker) && res?.pid == null);
+  ok('I6 sink not ready: reported', /log sink did not become ready/.test(res?.error || ''), res?.error);
+  await rm(root, { recursive: true, force: true });
+}
+
+async function callerExitsCase() {
+  const root = await makeRoot();
+  await runtime(root, `setTimeout(()=>{ process.stdout.write('after caller ${TOK}\\n'); }, 1500);`);
+  const launcher = join(root, 'launch.mjs');
+  await writeFile(launcher, `const m = await import(${JSON.stringify(pathToFileURL(join(LIB, 'runtimes.mjs')).href)});
+const r = await m.spawnWorker(${JSON.stringify(root)}, 'w', { task: 'n', cwd: ${JSON.stringify(root)} });
+process.stdout.write(JSON.stringify(r)); process.exit(0);\n`);
+  const r = spawnSync(process.execPath, [launcher], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  let res = null; try { res = JSON.parse(r.stdout); } catch {}
+  ok('L6 caller exits at once: launch succeeded', !!res && !res.error, (r.stdout || r.stderr || '').slice(0, 120));
+  const log = res && await waitFor(async () => { const l = await logOf(res); return l && l.includes('after caller') ? l : null; }, 10000);
+  ok('L6 caller exits at once: log still written, redacted', !!log && !log.includes(TOK) && /after caller \[REDACTED/.test(log), (log || '').slice(0, 80));
+  await rm(root, { recursive: true, force: true }).catch(() => {});
+}
+
+async function descendantCase() {
+  const root = await makeRoot();
+  await writeFile(join(root, 'gc.js'), `setTimeout(()=>{ process.stdout.write('grandchild ${TOK2}\\n'); }, 1200);\n`);
+  await runtime(root, `require('child_process').spawn(process.execPath, [${JSON.stringify(join(root, 'gc.js'))}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).unref(); process.stdout.write('parent done\\n');`);
+  const res = await spawnWorker(root, 'w', { task: 'n', cwd: root });
+  const log = await waitFor(async () => { const l = await logOf(res); return l && l.includes('grandchild') ? l : null; }, 10000);
+  ok('L7 descendant holding the pipe: its output redacted', !!log && !log.includes(TOK2) && /grandchild \[REDACTED/.test(log) && log.includes('parent done'), (log || '').slice(0, 120));
+  await rm(root, { recursive: true, force: true }).catch(() => {});
+}
+
 function splitterCases() {
   ok('S0 log-sink module exists', !!sink && typeof sink.createRedactingSplitter === 'function');
   if (!sink) return;
-  const sp = sink.createRedactingSplitter();
-  const filler = 'x'.repeat(sink.LINE_FLUSH - 10);
-  let out = sp.feed(filler + ' ' + TOK.slice(0, 20));
-  out += sp.feed(TOK.slice(20) + ' tail');
-  out += sp.end();
-  ok('S1 long line flushed early keeps a token whole', !out.includes(TOK) && !out.includes(TOK.slice(0, 20)) && out.includes('[REDACTED'), out.slice(-60));
+  const mkS = () => sink.createRedactingSplitter({ lineMax: 2000, lineGuard: 100 });
+  let sp = mkS();
+  let out = sp.feed('x'.repeat(1950) + ' password: ') + sp.feed('example-secret-value\nnext line\n') + sp.end();
+  ok('S1a line under the limit: key and value redacted together', !out.includes('example-secret-value') && /password: \[REDACTED/.test(out) && out.includes('next line'), out.slice(-60));
+  sp = mkS();
+  out = sp.feed('x'.repeat(1995) + ' password: ') + sp.feed('example-secret-value\nnext line\n') + sp.end();
+  ok('S1 over-long line: a value after the cut is not written', !out.includes('example-secret-value') && out.includes('rest of the line discarded') && out.includes('next line'), out.slice(-120));
+  sp = mkS();
+  out = sp.feed('y'.repeat(1940) + ' ' + TOK + ' more') + sp.feed(' and more' + 'w'.repeat(100)) + sp.feed('\n') + sp.end();
+  ok('S1b over-long line: token past the cut not written, not even a prefix', !out.includes(TOK.slice(0, 8)) && out.includes('rest of the line discarded'), out.slice(-80));
+  sp = mkS();
+  out = sp.feed('z'.repeat(2500) + ' -----BEGIN PRIVATE KEY-----') + sp.feed('\n' + PEM_BODY[0] + '\n-----END PRIVATE KEY-----\nvisible\n') + sp.end();
+  ok('S1c key BEGIN inside the discarded part: body still suppressed', !out.includes(PEM_BODY[0]) && out.includes('visible'), out.slice(-80));
+  sp = sink.createRedactingSplitter();
+  out = sp.feed(`-----BEGIN PRIVATE KEY-----\n${PEM_BODY[0]}\n-----END PRIVATE KEY----- then -----BEGIN EC PRIVATE KEY-----\n${PEM_BODY[1]}\n-----END EC PRIVATE KEY-----\ntail\n`) + sp.end();
+  ok('S1d second key block starting on the END line: body suppressed', !out.includes(PEM_BODY[0]) && !out.includes(PEM_BODY[1]) && out.includes('tail') && (out.match(/private-key-block/g) || []).length === 2, out);
+  sp = sink.createRedactingSplitter();
+  out = sp.feed(`pre -----BEGIN PRIVATE KEY-----${PEM_BODY[0]}-----END PRIVATE KEY----- post ${TOK}\n`) + sp.end();
+  ok('S1e whole block mid-line: body gone, text around kept and redacted', !out.includes(PEM_BODY[0]) && out.startsWith('pre ') && out.includes(' post ') && !out.includes(TOK), out);
   const sp2 = sink.createRedactingSplitter();
   const o2 = sp2.feed(`-----BEGIN RSA PRIVATE KEY-----\n${PEM_BODY[0]}\n`) + sp2.end();
   ok('S2 unterminated key block dropped to end of stream', !o2.includes(PEM_BODY[0]) && o2.includes('[REDACTED:private-key-block]'));
@@ -194,6 +269,10 @@ async function capCase() {
   const log = await readFile(logPath, 'utf8').catch(() => '');
   ok('S4 cap: sink drains everything and exits 0', r.status === 0, String(r.status));
   ok('S4 cap: log bounded with one marker', log.length < 1200 && (log.match(/log capped/g) || []).length === 1, String(log.length));
+  ok('S4 cap: no partial line before the marker', log.split('\n').filter(Boolean).every((l) => /^(y{50}|z{99}|\[maddu: log capped.*)$/.test(l)));
+  const dirAsLog = join(root, 'a-dir'); await mkdir(dirAsLog);
+  const r2 = spawnSync(process.execPath, [join(LIB, 'log-sink.mjs'), dirAsLog], { input: 'x\n', encoding: 'utf8', windowsHide: true });
+  ok('S5 unwritable log: sink never reports ready, exits non-zero', r2.status !== 0 && !String(r2.stdout).includes('ready'), String(r2.status));
   await rm(root, { recursive: true, force: true });
 }
 
@@ -202,6 +281,10 @@ await intentOrderCase();
 await intentFailCase();
 await spawnedFailCase();
 await crashAfterIntentCase();
+await cleanupUnconfirmedCase();
+await sinkNotReadyCase();
+await callerExitsCase();
+await descendantCase();
 await logCase();
 await detachedLogCase();
 splitterCases();

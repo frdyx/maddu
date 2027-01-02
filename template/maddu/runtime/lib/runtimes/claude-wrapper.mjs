@@ -34,6 +34,7 @@ import {
   repoRootFromEnv,
   workerIdFromEnv,
   sessionIdFromEnv,
+  teeWrite, exitAfterFlush,
 } from './_wrapper-common.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -121,7 +122,7 @@ function main() {
 
   child.stdout.on('data', (chunk) => {
     // Tee untouched. Operator never sees a behavior change.
-    process.stdout.write(chunk);
+    teeWrite(child.stdout, chunk);
     try { splitter(chunk); } catch (err) {
       logWrapperError(repoRoot, workerId, `splitter threw: ${err.message}`).catch(() => {});
     }
@@ -135,6 +136,6 @@ function main() {
   child.on('close', async (code) => {
     // Let pending spine appends land before the process dies with the child.
     await Promise.allSettled([...pending]);
-    process.exit(code ?? 0);
+    exitAfterFlush(code ?? 0);
   });
 }

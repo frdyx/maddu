@@ -200,3 +200,20 @@ export function sessionIdFromEnv() {
 export function modelHintFromEnv() {
   return process.env.MADDU_MODEL_HINT || null;
 }
+
+// S02.4 — a wrapper's stdout is a pipe to the worker's log sink, not a file.
+// Honour backpressure (pause the provider's stream while the pipe is full)
+// and exit only after stdout has flushed, so a large output is neither held
+// in memory without bound nor cut off at exit.
+export function teeWrite(src, chunk, dst = process.stdout) {
+  if (!dst.write(chunk)) {
+    src.pause();
+    dst.once('drain', () => src.resume());
+  }
+}
+export function exitAfterFlush(code, dst = process.stdout, boundMs = 10000) {
+  let done = false;
+  const finish = () => { if (!done) { done = true; process.exit(code); } };
+  setTimeout(finish, boundMs).unref();
+  try { dst.write('', finish); } catch { finish(); }
+}
