@@ -11,7 +11,7 @@ import { append, EVENT_TYPES } from './spine.mjs';
 import { readRuntime } from './runtimes.mjs';
 import { redactText } from './secret-scan.mjs';
 import { resolveWorkerEnv } from './worker-env.mjs';
-import { captureProc, stopTree } from './process-tree.mjs';
+import { captureProc, stopTree, stopTreeBounded } from './process-tree.mjs';
 
 const VALID_VERDICTS = new Set(['CLEAN', 'P1', 'P2', 'P3', 'INFO']);
 
@@ -139,12 +139,9 @@ async function readReviewPolicy(repoRoot) {
 // What the stop
 // achieved is returned as `stop` and lands in SLICE_REVIEWED evidence; the
 // verdict on timeout stays INFO (advisory, unchanged).
-const STOP_RETRIES = 3;
+// The retry rule lives in process-tree.stopTreeBounded (shared with declared
+// command checks): retry only when nothing was signalled.
 const STOP_RETRY_MS = 500;
-// Retry ONLY when nothing was signalled: listing refused, or stopTree threw.
-// A 'failed' result means signals were already sent; a second call would see
-// the root gone and report 'ended', erasing the unresolved outcome (round 3).
-const RETRYABLE_STOP = (r) => r.thrown === true || (r.status === 'refused' && r.code === 'cannot-list-processes');
 
 // `deps.stopTree` is a test seam only (the refusal path cannot be provoked on
 // demand); production callers never pass it.
@@ -163,19 +160,13 @@ export async function spawnReviewer(repoRoot, binary, args, env, timeoutMs, deps
     proc.stderr.on('data', (b) => { err += b.toString('utf8'); });
     const t = setTimeout(async () => {
       timingOut = true; // an exit caused by our own stop is still a timeout
-      let stop = { status: 'failed', detail: 'not attempted' };
-      let attempts = 0;
-      for (; attempts < STOP_RETRIES; attempts++) {
-        if (attempts) await new Promise((r) => setTimeout(r, retryMs));
-        try { stop = await stopTreeFn(proc.pid, rec); } catch (e) { stop = { status: 'failed', detail: e.message, thrown: true }; }
-        if (!RETRYABLE_STOP(stop)) break;
-      }
+      const stop = await stopTreeBounded(proc.pid, rec, { stop: stopTreeFn, retryMs });
       // Still not stopped: kill the reviewer itself through its ChildProcess
       // handle. Node signals only a child it has not yet seen exit, so this
       // cannot reach a reused pid. Descendants may have survived, and the
       // recorded status says so.
       if (stop.status !== 'stopped' && stop.status !== 'ended') { try { proc.kill('SIGKILL'); } catch {} }
-      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, attempts: Math.min(attempts + 1, STOP_RETRIES), coverage: 'parent-links', ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
+      done({ code: null, out, err, timedOut: true, stop: { status: stop.status, attempts: stop.attempts, coverage: stop.coverage, ...(stop.code ? { code: stop.code } : {}), ...(stop.detail ? { detail: String(stop.detail).slice(0, 300) } : {}) } });
     }, timeoutMs);
     proc.on('exit', (code) => { clearTimeout(t); if (!timingOut) done({ code, out, err, timedOut: false }); });
     proc.on('error', (e) => { clearTimeout(t); if (!timingOut) done({ code: -1, out, err: err + String(e), timedOut: false }); });

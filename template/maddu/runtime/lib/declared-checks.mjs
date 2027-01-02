@@ -30,7 +30,7 @@
 // violation may come back up to its old count until `maddu check baseline`
 // rewrites the allowance; unused allowance is reported as `stale`.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -38,6 +38,9 @@ import { dirname, join, relative, isAbsolute, sep } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { globToRegExp, listVisibleFiles } from './architecture.mjs';
 import { withAppendLock } from './append-lock.mjs';
+import { resolveCommandEnvSync } from './worker-env.mjs';
+import { captureProc, stopTreeBounded } from './process-tree.mjs';
+import { redactText } from './secret-scan.mjs';
 
 const LIMITS = Object.freeze({
   configBytes: 256 * 1024,
@@ -382,15 +385,55 @@ async function runJsonPathCheck(workRoot, check) {
   return { status: 'fail', outcome: 'violation', summary: `${check.path} in ${check.file} is ${shown && shown.length > 80 ? shown.slice(0, 79) + '…' : shown}, expected ${JSON.stringify(check.equals)}` };
 }
 
-function runCmdCheck(workRoot, check, spawn) {
-  if (typeof spawn !== 'string' || !check.runIn.includes(spawn)) {
+// S02.2: a granted cmd check runs with the contained command environment
+// (worker allowlist under the `@checks` pseudo-lane, Máddu identity/location
+// variables removed; never the raw parent env), a timeout stops the whole
+// process tree through process-tree.stopTreeBounded rather than only the shell,
+// and the output kept for evidence is bounded and passed through the secret
+// redactor before it leaves this function. `deps` is a test seam only.
+const OUTPUT_RETAIN = 64 * 1024;
+const OUTPUT_LINE_CHARS = 500;
+const DRAIN_MS = 1500;
+async function runCmdCheck(workRoot, check, spawnGrant, deps = {}) {
+  if (typeof spawnGrant !== 'string' || !check.runIn.includes(spawnGrant)) {
     return { status: 'skipped', summary: `not run here (runIn: ${check.runIn.join(', ')})` };
   }
-  let r;
-  try { r = spawnSync(check.run, { shell: true, cwd: workRoot, timeout: check.timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1024 * 1024, encoding: 'utf8', windowsHide: true }); }
-  catch (err) { return { status: 'fail', summary: `could not run the command (${err.code || err.message})` }; }
-  const output = `${r.stdout || ''}${r.stderr || ''}`.split(/\r?\n/).filter(Boolean).slice(-LIMITS.outputLines);
-  if (r.error?.code === 'ETIMEDOUT') return { status: 'fail', summary: `timed out after ${check.timeoutMs}ms`, output };
+  let envRes;
+  try { envRes = resolveCommandEnvSync(workRoot, process.env, '@checks'); }
+  catch (err) { return { status: 'fail', outcome: 'error', summary: `not run: no safe environment could be built (${err.message})` }; }
+  if (envRes.degraded) process.stderr.write(`maddu: ${envRes.degraded}\n`);
+  const r = await new Promise((resolve) => {
+    let out = '';
+    let settled = false, timedOut = false, child = null, exitCode = null, exitSignal = null;
+    const keep = (b) => { out += b.toString('utf8'); if (out.length > OUTPUT_RETAIN) out = out.slice(-OUTPUT_RETAIN); };
+    const release = () => { try { child?.stdout?.destroy(); } catch {} try { child?.stderr?.destroy(); } catch {} };
+    const done = (v) => { if (!settled) { settled = true; release(); resolve({ ...v, out }); } };
+    const from = Date.now();
+    try {
+      child = spawn(check.run, { shell: true, cwd: workRoot, env: envRes.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    } catch (err) { done({ error: err }); return; }
+    const rec = captureProc(child.pid, { from, to: Date.now(), group: false });
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const t = setTimeout(async () => {
+      timedOut = true;
+      const stop = await stopTreeBounded(child.pid, rec, deps.stopTree ? { stop: deps.stopTree, retryMs: 50 } : {});
+      if (stop.status !== 'stopped' && stop.status !== 'ended') { try { child.kill('SIGKILL'); } catch {} }
+      done({ timedOut: true, stop });
+    }, check.timeoutMs);
+    child.on('error', (err) => { clearTimeout(t); if (!timedOut) done({ error: err }); });
+    // A descendant can hold the pipes open after the shell exits; release our
+    // ends after a short drain window so 'close' fires (verify-replay pattern).
+    child.on('exit', (code, sig) => { exitCode = code; exitSignal = sig; clearTimeout(t); if (!timedOut) setTimeout(release, DRAIN_MS).unref?.(); });
+    child.on('close', (code, sig) => { if (!timedOut) done({ status: code ?? exitCode, signal: sig || exitSignal }); });
+  });
+  const output = r.out.split(/\r?\n/).filter(Boolean).slice(-LIMITS.outputLines)
+    .map((l) => redactText(l.length > OUTPUT_LINE_CHARS ? l.slice(0, OUTPUT_LINE_CHARS) + '…' : l).text);
+  if (r.timedOut) {
+    const s = r.stop;
+    const how = s.status === 'stopped' || s.status === 'ended' ? 'its process tree was stopped' : `its process tree was NOT confirmed stopped (${s.status}${s.code ? ` ${s.code}` : ''})`;
+    return { status: 'fail', summary: `timed out after ${check.timeoutMs}ms; ${how}`, output, stop: { status: s.status, attempts: s.attempts, coverage: s.coverage, ...(s.code ? { code: s.code } : {}) } };
+  }
   if (r.error) return { status: 'fail', summary: `could not run the command (${r.error.code || r.error.message})`, output };
   if (r.signal) return { status: 'fail', summary: `stopped by signal ${r.signal}`, output };
   if (r.status !== 0) return { status: 'fail', outcome: 'violation', summary: `exited ${r.status}`, output };
@@ -404,7 +447,7 @@ function runCmdCheck(workRoot, check, spawn) {
 //   onlyId  run one check.
 // → { exists, error, results: [{ id, kind, severity, status, summary, ... }],
 //     gate: { ok, status?, message, evidence }, failed: boolean }
-export async function runChecks({ workRoot, spawn = null, onlyId = null }) {
+export async function runChecks({ workRoot, spawn = null, onlyId = null, deps = {} }) {
   const loaded = await loadChecks(workRoot);
   const rel = '.maddu/config/checks.json';
   if (!loaded.exists) {
@@ -431,7 +474,7 @@ export async function runChecks({ workRoot, spawn = null, onlyId = null }) {
     let r;
     try {
       if (c.kind === 'json-path') r = await runJsonPathCheck(workRoot, c);
-      else if (c.kind === 'cmd') r = runCmdCheck(workRoot, c, spawn);
+      else if (c.kind === 'cmd') r = await runCmdCheck(workRoot, c, spawn, deps);
       else r = await runPatternCheck(workRoot, c, visible, baseline);
     } catch (err) {
       r = { status: 'fail', outcome: 'error', summary: `check crashed: ${err.message || err}` };
@@ -584,6 +627,7 @@ function gateVerdict(results) {
       ...(r.hits ? { hits: r.hits.slice(0, LIMITS.evidenceHits).map((h) => (h.line ? { path: h.path, line: h.line } : { path: h.path })) } : {}),
       ...(r.stale ? { stale: r.stale } : {}),
       ...(r.output ? { output: r.output } : {}),
+      ...(r.stop ? { stop: r.stop } : {}),
     })),
   };
   const hard = results.filter((r) => r.status === 'fail' && r.severity === 'fail');

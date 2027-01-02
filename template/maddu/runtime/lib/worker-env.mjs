@@ -16,7 +16,8 @@
 // Hard-rule compliance: rule #1 — files-only. rule #6 — strengthened
 // (workers no longer inherit secret-keyed vars by default).
 
-import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathsFor } from './paths.mjs';
 
@@ -43,19 +44,24 @@ const DEFAULT_WORKER_ENV_CONFIG = {
   per_lane: {},
 };
 
-async function exists(p) { try { await stat(p); return true; } catch { return false; } }
 
 function configPath(repoRoot) {
   return join(pathsFor(repoRoot).state, 'config', 'worker-env.json');
 }
 
 export async function readWorkerEnvConfig(repoRoot) {
+  return readWorkerEnvConfigSync(repoRoot);
+}
+
+// Sync twin (S02.2): success-condition verify runs inside a sync evaluator.
+// The async reader above delegates here so there is one normalization.
+export function readWorkerEnvConfigSync(repoRoot) {
   const p = configPath(repoRoot);
-  if (!(await exists(p))) {
+  if (!existsSync(p)) {
     return { ...structuredClone(DEFAULT_WORKER_ENV_CONFIG), __source: 'default' };
   }
   try {
-    const cfg = JSON.parse(await readFile(p, 'utf8'));
+    const cfg = JSON.parse(readFileSync(p, 'utf8'));
     if (cfg.schemaVersion !== 1) cfg.schemaVersion = 1;
     if (!Array.isArray(cfg.default_allow)) cfg.default_allow = DEFAULT_WORKER_ENV_CONFIG.default_allow.slice();
     if (!Array.isArray(cfg.default_deny_secrets)) cfg.default_deny_secrets = DEFAULT_WORKER_ENV_CONFIG.default_deny_secrets.slice();
@@ -188,9 +194,13 @@ export function validateWorkerEnvConfig(cfg) {
 // If even the shipped default cannot be applied it throws, and the caller must
 // refuse to launch.
 export async function resolveWorkerEnv(repoRoot, rawEnv, lane) {
+  return resolveWorkerEnvSync(repoRoot, rawEnv, lane);
+}
+
+export function resolveWorkerEnvSync(repoRoot, rawEnv, lane) {
   let cfg = null;
   let problem = null;
-  try { cfg = await readWorkerEnvConfig(repoRoot); } catch (err) { problem = `could not be read (${err.message})`; }
+  try { cfg = readWorkerEnvConfigSync(repoRoot); } catch (err) { problem = `could not be read (${err.message})`; }
   if (cfg && typeof cfg.__source === 'string' && cfg.__source.startsWith('default-on-parse-error')) {
     problem = `could not be read (${cfg.__source.slice('default-on-parse-error:'.length) || 'parse error'})`;
     cfg = null;
@@ -210,6 +220,44 @@ export async function resolveWorkerEnv(repoRoot, rawEnv, lane) {
   const r = filterEnvForWorker(rawEnv, defaultWorkerEnvConfig(), lane);
   const source = problem ? 'default-on-invalid-config' : 'default';
   return { ...r, source, degraded: problem ? `worker-env.json ${problem}; the shipped default allowlist was used` : null };
+}
+
+// ── operator-declared commands (S02.2) ──────────────────────────────────────
+// Declared `cmd` checks, verify-replay install/verify, and goal success
+// `verify` commands run shell commands the operator (or a candidate commit)
+// declared. They get the worker allowlist under a pseudo-lane (`@checks`,
+// `@replay`, `@goal-verify`; an operator re-allows a variable for one of them
+// with `maddu trust env-allow VAR --lane @checks`), and then lose every Máddu
+// identity/location variable, so a command that itself runs `maddu` resolves
+// its own checkout and session instead of writing to the caller's spine or
+// acting as the caller's session. Policy is read from `repoRoot`, which must be
+// the real (trusted) root, never a replay clone.
+export const COMMAND_PURPOSES = Object.freeze(['@checks', '@replay', '@goal-verify']);
+const COMMAND_ENV_SCRUB = [
+  'MADDU_SESSION_ID', 'MADDU_PARENT_SESSION_ID', 'MADDU_WORKER_ID', 'MADDU_SLICE_ID',
+  'MADDU_SLICE_EVENT_ID', 'MADDU_LANE', 'MADDU_REPO_ROOT', 'MADDU_STATE_ROOT',
+  'MADDU_TASK', 'MADDU_RUNTIME', 'MADDU_BRIDGE_URL', 'MADDU_PRICING_AUTHORITY', 'MADDU_MODEL_HINT',
+  'CLAUDE_ENV_FILE',
+];
+
+export function resolveCommandEnvSync(repoRoot, rawEnv, purpose) {
+  if (!COMMAND_PURPOSES.includes(purpose)) throw new Error(`unknown command purpose ${JSON.stringify(purpose)}`);
+  const r = resolveWorkerEnvSync(repoRoot, rawEnv, purpose);
+  const scrubbed = [];
+  for (const k of COMMAND_ENV_SCRUB) if (k in r.env) { delete r.env[k]; scrubbed.push(k); }
+  return { ...r, scrubbed };
+}
+
+// For a caller that has no trusted root at hand: the shipped default config,
+// same scrub. Never the raw parent env.
+export function defaultCommandEnv(rawEnv) {
+  const r = filterEnvForWorker(rawEnv, defaultWorkerEnvConfig(), null);
+  for (const k of COMMAND_ENV_SCRUB) delete r.env[k];
+  return r.env;
+}
+
+export async function resolveCommandEnv(repoRoot, rawEnv, purpose) {
+  return resolveCommandEnvSync(repoRoot, rawEnv, purpose);
 }
 
 // Convenience: add a key to a lane's allowlist.
