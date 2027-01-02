@@ -13,6 +13,7 @@
 
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { belongsToStateRoot, canonicalKey, foreignStateRootMessage, isInsideOrSame, pathKey as kinPathKey } from './state-root-kinship.mjs';
 
 const MARK = '.maddu';
 export const STATE_ROOT_POINTER = '.maddu-state-root';
@@ -78,6 +79,9 @@ export async function resolveRoots(startDir = process.cwd(), env = process.env) 
     ? env.MADDU_STATE_ROOT.trim() : null;
   if (envTarget) {
     const stateRoot = await validate(envTarget, 'MADDU_STATE_ROOT');
+    // v1.163.1: honored only when this checkout belongs to the target (inside
+    // it, or a worktree of the same git repository) — see state-root-kinship.
+    if (!belongsToStateRoot(workRoot, stateRoot)) throw new Error(foreignStateRootMessage(stateRoot, workRoot));
     return { workRoot, stateRoot, redirected: stateRoot !== workRoot };
   }
 
@@ -131,6 +135,43 @@ export async function sameGitRepository(a, b) {
   if (!ca || !cb) return false;
   const norm = (p) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
   return norm(ca) === norm(cb);
+}
+
+// v1.163.1: which checkouts' events on a spine are this repository's own.
+// GATE_RAN records its workRoot; a spine can also hold runs from checkouts that
+// never belonged to it (test fixtures that inherited MADDU_STATE_ROOT before
+// resolveRoots refused that). Own: the state root itself, a folder inside it
+// (the .claude/worktrees checkouts, even after they were removed), and any
+// live checkout of the same git repository. Everything else — another
+// repository, a vanished temp folder — is foreign. An event with no recorded
+// root is own (spines written before the field existed). Returns a
+// synchronous predicate so the pure miners can take it.
+export async function ownRootPredicate(stateRoot, events = []) {
+  const known = new Map();
+  for (const e of Array.isArray(events) ? events : []) {
+    const wr = e && e.data && e.data.workRoot;
+    if (typeof wr !== 'string' || !wr) continue;
+    const k = kinPathKey(wr);
+    if (!known.has(k)) known.set(k, belongsToStateRoot(wr, stateRoot));
+  }
+  return (wr) => {
+    if (typeof wr !== 'string' || !wr) return true;
+    const k = kinPathKey(wr);
+    return known.has(k) ? known.get(k) : isInsideOrSame(wr, stateRoot);
+  };
+}
+
+// v1.163.1: the key a miner pairs one checkout's gate runs under. The same
+// checkout reached through a junction, symlink or another Windows spelling
+// gets one key (its physical path, when the folder still exists). Computed
+// once per distinct recorded root; returns a synchronous function.
+export function rootKeyFor(events = []) {
+  const keys = new Map();
+  for (const e of Array.isArray(events) ? events : []) {
+    const wr = e && e.data && e.data.workRoot;
+    if (typeof wr === 'string' && wr && !keys.has(wr)) keys.set(wr, canonicalKey(wr));
+  }
+  return (wr) => (keys.has(wr) ? keys.get(wr) : canonicalKey(wr));
 }
 
 export function pathsFor(repoRoot) {

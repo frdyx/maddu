@@ -368,6 +368,8 @@ ok('1.7 self-test keeps every parser-owned flag', selfFlags.every((key) => has('
 const selfRoot = await sourceFixture('maddu-pr2-self-list-');
 await mkdir(join(selfRoot, 'scripts/test'), { recursive: true });
 await copyFile(join(REPO_ROOT, 'scripts/test/_self-test-runner.mjs'), join(selfRoot, 'scripts/test/_self-test-runner.mjs'));
+// v1.163.1: the runner imports the hermetic env helper for its suite children.
+await copyFile(join(REPO_ROOT, 'scripts/test/_hermetic-env.mjs'), join(selfRoot, 'scripts/test/_hermetic-env.mjs'));
 await writeFile(join(selfRoot, 'scripts/test/pr2-control.mjs'), 'console.log("fixture");\n');
 for (const args of [['--profile', 'quick', '--list'], ['--list', '--json']]) {
   const r = fixtureCli(selfRoot, ['self-test', ...args], {}, join(selfRoot, 'bin/maddu.mjs'));

@@ -117,6 +117,8 @@ export async function selfTestSource() {
   const tests = join(root, 'scripts', 'test');
   await mkdir(tests, { recursive: true });
   await copyFile(join(sourceRoot, 'scripts', 'test', '_self-test-runner.mjs'), join(tests, '_self-test-runner.mjs'));
+  // v1.163.1: the runner imports the hermetic env helper for its suite children.
+  await copyFile(join(sourceRoot, 'scripts', 'test', '_hermetic-env.mjs'), join(tests, '_hermetic-env.mjs'));
   await writeFile(join(tests, 'pr1-pass.mjs'), '#!/usr/bin/env node\nconsole.log("PR1 fixture task passed");\n');
   return root;
 }

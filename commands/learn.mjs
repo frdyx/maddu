@@ -366,7 +366,10 @@ export default async function learnCmd(argv) {
   if (flags.spine) {
     const learnSpine = await loadLib('learn-spine.mjs');
     const events = await spine.readAll(repoRoot);
-    const spineCands = learnSpine.spineCandidates(events);
+    // v1.163.1: only gate runs from this repository's own checkouts.
+    const isOwnRoot = typeof paths.ownRootPredicate === 'function' ? await paths.ownRootPredicate(repoRoot, events) : undefined;
+    const rootKey = typeof paths.rootKeyFor === 'function' ? paths.rootKeyFor(events) : undefined;
+    const spineCands = learnSpine.spineCandidates(events, { isOwnRoot, rootKey });
     // Dedup BOTH ways: vs transcript candidates AND spine-internal — two
     // identical refusal->completion pairs (same tool + same redacted argv)
     // content-hash to the SAME id, and the uniqueness invariant the transcript

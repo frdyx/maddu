@@ -191,7 +191,10 @@ export default async function evolve(argv) {
   const spine = await loadLib('spine.mjs');
   const evolveLib = await loadLib('evolve.mjs');
   const events = await spine.readAll(repoRoot);
-  const plan = evolveLib.planEvolution(events);
+  const paths = await loadLibOptional('paths.mjs');
+  const isOwnRoot = typeof paths?.ownRootPredicate === 'function' ? await paths.ownRootPredicate(repoRoot, events) : undefined;
+  const rootKey = typeof paths?.rootKeyFor === 'function' ? paths.rootKeyFor(events) : undefined;
+  const plan = evolveLib.planEvolution(events, { isOwnRoot, rootKey });
 
   if (sub === 'plan' || sub === 'list') {
     if (flags.json) { process.stdout.write(JSON.stringify(plan, null, 2) + '\n'); return; }

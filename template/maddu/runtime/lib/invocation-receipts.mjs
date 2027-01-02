@@ -52,6 +52,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { redactText } from './secret-scan.mjs';
 import { isRefId } from './id-grammar.mjs';
+import { belongsToStateRoot } from './state-root-kinship.mjs';
 
 export const RECEIPTS_FILE = 'invocation-receipts.ndjson';
 export const RECEIPTS_PREV_FILE = 'invocation-receipts.prev.ndjson';
@@ -86,6 +87,9 @@ export function resolveStateRootSync(startDir = process.cwd(), env = process.env
       ? env.MADDU_STATE_ROOT.trim() : null;
     if (envTarget) {
       const t = resolve(envTarget);
+      // v1.163.1: a target this checkout does not belong to gets no receipt
+      // (and, through bin/maddu.mjs, no breach drain) — never another spine.
+      if (!belongsToStateRoot(workRoot, t)) return null;
       return isDirSync(join(t, '.maddu')) ? t : null;
     }
     const pointer = join(workRoot, '.maddu-state-root');

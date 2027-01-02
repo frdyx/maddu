@@ -2,7 +2,7 @@
 //
 // PURE detector engine over the experience projection + the raw spine
 // (design: docs/research/exp-experience-protocol-design.md §6):
-//   planEvolution(events) → { recommendations, noOp, scanned }
+//   planEvolution(events, { isOwnRoot }?) → { recommendations, noOp, scanned }
 //
 // Laws:
 //   • Recommend, NEVER apply. This module computes; the ONLY write path is
@@ -138,9 +138,10 @@ function detectToolCorrections(events, stepById) {
 }
 
 // D2: GATE_RAN fail → later ok for the same gateId (workflow candidate).
-function detectGateFlaps(events, stepById) {
+function detectGateFlaps(events, stepById, opts = {}) {
   // Extraction shared with `maddu learn --spine` (learn-spine.mjs) — phase 4.
-  const mined = mineGateArcs(events);
+  // opts.isOwnRoot (v1.163.1) drops gate runs from other checkouts.
+  const mined = mineGateArcs(events, { isOwnRoot: opts.isOwnRoot, rootKey: opts.rootKey });
   const byGate = new Map(); // gateId → [{fail: step, ok: step, scope}]
   for (const a of mined.arcs) {
     const failStep = stepById.get(a.fail.id);
@@ -236,15 +237,22 @@ function detectUncorrectedGates(steps, prior) {
 
 // ── the planner ─────────────────────────────────────────────────────────────
 
-export function planEvolution(events) {
-  const evs = Array.isArray(events) ? events : [];
+// opts.isOwnRoot (v1.163.1, paths.ownRootPredicate): gate runs recorded from
+// checkouts that are not this repository's are left out before ANY detector
+// runs (the flap detector and the uncorrected-gate detector both read them).
+// opts.rootKey (paths.rootKeyFor) canonicalizes checkouts for pairing.
+// Omitted, every checkout counts (still paired per checkout).
+export function planEvolution(events, opts = {}) {
+  const isOwnRoot = typeof opts.isOwnRoot === 'function' ? opts.isOwnRoot : null;
+  const evs = (Array.isArray(events) ? events : [])
+    .filter((e) => !(isOwnRoot && e && e.type === 'GATE_RAN' && !isOwnRoot(e.data && e.data.workRoot)));
   const exp = deriveExperience(evs);
   const prior = priorArt(evs.filter((e) => e && typeof e === 'object'));
 
   const stepById = new Map(exp.steps.map((s) => [s.stepId, s]));
   const cleanEvents = evs.filter((e) => e && typeof e === 'object' && e.id);
   const d1 = detectToolCorrections(cleanEvents, stepById);
-  const d2 = detectGateFlaps(cleanEvents, stepById);
+  const d2 = detectGateFlaps(cleanEvents, stepById, opts);
   const d3 = detectRecurringLearnings(exp.steps);
   const d4 = detectUncorrectedGates(exp.steps, prior);
 
