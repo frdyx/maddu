@@ -189,7 +189,7 @@ const INSPECTOR_RENDERERS = {
       const kv = [];
       for (const it of e.evidence) {
         kv.push(el('dt', {}, it.label || ''));
-        kv.push(el('dd', {}, it.value == null ? '—' : String(it.value)));
+        kv.push(el('dd', it.title ? { title: String(it.title) } : {}, it.value == null ? '—' : String(it.value)));
       }
       wrap.appendChild(el('dl', { class: 'kv' }, kv));
       return wrap;
@@ -244,7 +244,7 @@ const INSPECTOR_RENDERERS = {
       for (const it of e.evidence) {
         kv.push(el('dt', {}, it.label || ''));
         const v = it.value;
-        kv.push(el('dd', {}, v == null ? '—' : (typeof v === 'object' ? JSON.stringify(v) : String(v))));
+        kv.push(el('dd', it.title ? { title: String(it.title) } : {}, v == null ? '—' : (typeof v === 'object' ? JSON.stringify(v) : String(v))));
       }
       return el('dl', { class: 'kv' }, kv);
     }

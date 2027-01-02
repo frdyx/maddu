@@ -460,6 +460,7 @@
     ],
     "slice-stop": [
       "action",
+      "evidence",
       "gates",
       "lane",
       "learnings",

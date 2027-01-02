@@ -7,6 +7,18 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.164.0
+
+- Event contract **1.25.0** (additive). `SLICE_STOP` may carry an
+  `evidence` array of `{ path, sha256, bytes, kind }`. It is absent unless
+  `slice-stop --evidence` was used, so existing readers and spines are
+  unaffected. A reader must treat it as a recorded value, not as proof, and
+  must not count it as a deliverable.
+- Evidence file names and hashes travel wherever a `SLICE_STOP` goes: the
+  OTEL export, `maddu search`, replica sync and workspace fan-out. The files
+  themselves never travel, and a path is relative to the checkout that ran
+  the stop. Don't name files whose names you wouldn't want exported.
+
 ### v1.163.2
 
 - `maddu evolve plan` may show fewer recommendations: a correction naming a

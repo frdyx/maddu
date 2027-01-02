@@ -88,6 +88,16 @@ Every slice-stop runs two deterministic, **WARN-only** checks over its paths —
 
 Both are best-effort: a non-git workspace or an unreadable path degrades to `none` rather than ever erroring. They make every stop self-auditing without adding a gate. See [40-architecture-drift.md](40-architecture-drift.md) for the related *structural* drift gate.
 
+## Attaching evidence (v1.164.0)
+
+`--evidence <path>[,<path>…]` records what a reviewer should open first — a screenshot of the new screen, a short video, a state chart, a test log. Each file is hashed and stored on the event as `{ path, sha256, bytes, kind }`; the cockpit's Roadmap slice index shows the count and the inspector lists the files.
+
+- **A hash is version identity, not proof.** It says *which* file was pointed at, not that the work is right. Evidence is never counted as a deliverable, so it does not satisfy the completion-claim check or raise an autonomy score. Run the gate or test for that.
+- **Keep it in the checkout.** Paths must resolve (through links and junctions) to a regular file inside the checkout; copy a screenshot into an untracked folder such as `shots/` first. Windows device names, UNC and namespace paths, alternate data streams and secret-looking names are refused.
+- **One bad path refuses the stop.** You asked for the evidence, so a typo stops the stop (exit 2) instead of recording one without it. Nothing is written.
+- **What travels.** File names and hashes go wherever the event goes: the OTEL export, search, replica sync and workspace fan-out. The files never travel, and a path is relative to the checkout that ran the stop, so a worktree's file may not exist in the primary checkout.
+- **Not a snapshot.** The file is hashed by descriptor and refused if it is replaced or changes while it is read, as far as the file system reports it.
+
 ## How slice-stop is different from a commit
 
 - A commit is git's record of file content. A slice-stop is Máddu's record of agent intent and outcome.

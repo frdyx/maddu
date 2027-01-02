@@ -558,6 +558,24 @@ export function renderRoadmap(ctx) {
       mixMount.appendChild(mixTable);
     }
 
+    // v1.164.0 (C4): recorded evidence on a slice-stop. Read-only: the values
+    // come from the projection; the cockpit never fetches or re-hashes a file.
+    // Tolerates a missing or malformed field (older events, foreign replicas).
+    const EVIDENCE_CAP = 32;
+    const evidenceOf = (s) => (Array.isArray(s && s.evidence) ? s.evidence : [])
+      .filter((e) => e && typeof e === 'object' && typeof e.path === 'string' && typeof e.sha256 === 'string');
+    const evidenceRows = (s) => {
+      const list = evidenceOf(s);
+      const rows = list.slice(0, EVIDENCE_CAP).map((e) => ({
+        label: `recorded hash · ${typeof e.kind === 'string' && e.kind ? e.kind : 'other'}`,
+        value: `${e.path} · ${e.sha256.slice(0, 12)} · ${typeof e.bytes === 'number' && Number.isFinite(e.bytes) ? e.bytes : '?'} B`,
+        title: e.sha256,
+      }));
+      const skipped = (Array.isArray(s && s.evidence) ? s.evidence.length : 0) - rows.length;
+      if (skipped > 0) rows.push({ label: 'evidence', value: `${skipped} more not shown (over ${EVIDENCE_CAP} or malformed)` });
+      return rows;
+    };
+
     // Slice index
     indexMount.innerHTML = '';
     if (!slices.length) {
@@ -570,7 +588,7 @@ export function renderRoadmap(ctx) {
           el('span', { class: 'mono panel-aside' }, formatTs ? formatTs(s.ts) : s.ts),
           el('span', { class: 'pill tone-accent' }, s.lane || '(no lane)'),
           el('span', {}, s.summary || s.id),
-          el('span', { class: 'panel-aside mono' }, `${(s.learnings || []).length}L · ${(s.gates || []).length}G`)
+          el('span', { class: 'panel-aside mono' }, `${(s.learnings || []).length}L · ${(s.gates || []).length}G${evidenceOf(s).length ? ` · ${evidenceOf(s).length}E` : ''}`)
         ]);
         row.addEventListener('click', () => {
           if (typeof ctx.openInspector === 'function') {
@@ -582,7 +600,8 @@ export function renderRoadmap(ctx) {
               evidence: [
                 { label: 'Event id', value: s.id },
                 { label: 'Lane', value: s.lane || '(none)' },
-                { label: 'Actor', value: s.actor }
+                { label: 'Actor', value: s.actor },
+                ...evidenceRows(s)
               ],
               related: []
             });
