@@ -464,8 +464,27 @@ function envGet(env, name) {
   for (const k of Object.keys(env || {})) if (k.toUpperCase() === want && typeof env[k] === 'string') return env[k];
   return undefined;
 }
-// libuv-style quoting cost of one argv entry (upper bound).
-function argvCost(p) { return p.length + 3 + (p.match(/["\\]/g) || []).length; }
+// Exact length of one argv entry as libuv serializes it (quote_cmd_arg):
+// untouched when it needs no quotes; wrapped when it has no quote or
+// backslash; otherwise quoted with backslashes doubled before a quote or the
+// closing quote, and each quote escaped.
+function libuvArgLength(p) {
+  if (p === '') return 2;
+  if (!/[ \t"]/.test(p)) return p.length;
+  if (!/["\\]/.test(p)) return p.length + 2;
+  let n = 2, slashes = 0;
+  for (const ch of p) {
+    if (ch === '\\') { slashes++; continue; }
+    if (ch === '"') n += slashes * 2 + 2; else n += slashes + ch.length;
+    slashes = 0;
+  }
+  return n + slashes * 2;
+}
+// Room left on cmd.exe's 8191-character line for the shim's own text
+// (interpreter and script paths) once %* is expanded into it. Best-effort:
+// a shim with a longer prefix can still exceed the limit, and cmd then exits
+// non-zero ("The command line is too long"), which is reported as the exit.
+export const SHIM_EXPANSION_RESERVE = 1024;
 export async function planWindowsLaunch(binary, args = [], env = process.env, cwd = process.cwd()) {
   const bin = String(binary || '');
   const base = cwd || process.cwd();
@@ -483,8 +502,9 @@ export async function planWindowsLaunch(binary, args = [], env = process.env, cw
   }
   const ext = extname(det.path).toLowerCase();
   if (ext === '.exe' || ext === '.com') {
-    const cost = [det.path, ...args].map(String).reduce((n, p) => n + argvCost(p), 0);
-    if (cost > PROCESS_LINE_MAX) return { error: `refused: the command line would be about ${cost} characters; Windows allows ${PROCESS_LINE_MAX}` };
+    const parts = [det.path, ...args].map(String);
+    const cost = parts.reduce((n, p) => n + libuvArgLength(p), 0) + parts.length - 1;
+    if (cost >= PROCESS_LINE_MAX) return { error: `refused: the command line would be ${cost} characters; Windows allows ${PROCESS_LINE_MAX - 1}` };
     return { command: det.path, args: [...args], verbatim: false };
   }
   if (ext === '.cmd' || ext === '.bat') {
@@ -493,11 +513,13 @@ export async function planWindowsLaunch(binary, args = [], env = process.env, cw
     if (bad >= 0) {
       return { error: `refused: ${bad === 0 ? 'the binary path' : `argument ${bad}`} contains a character a batch shim cannot pass safely (a double quote, %, !, or a line break)` };
     }
+    // Child env only (S02.3 r2): its ComSpec, else its SystemRoot, else the
+    // default Windows location. Never the parent's variables.
     const comspec = envGet(env, 'ComSpec')
-      || join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', 'cmd.exe');
+      || join(envGet(env, 'SystemRoot') || 'C:\\Windows', 'System32', 'cmd.exe');
     const tail = `"${parts.map(batchQuote).join(' ')}"`;
     const len = `${comspec} /d /s /c ${tail}`.length;
-    if (len > CMD_LINE_MAX) return { error: `refused: the batch command line would be ${len} characters; cmd.exe allows ${CMD_LINE_MAX}` };
+    if (len > CMD_LINE_MAX - SHIM_EXPANSION_RESERVE) return { error: `refused: the batch command line would be ${len} characters; cmd.exe allows ${CMD_LINE_MAX}, less ${SHIM_EXPANSION_RESERVE} kept for the shim's own text` };
     return { command: comspec, args: ['/d', '/s', '/c', tail], verbatim: true };
   }
   return { error: `refused: runtime binary ${det.path} has extension '${ext || '(none)'}'; only .exe, .com, .cmd and .bat start without a shell` };

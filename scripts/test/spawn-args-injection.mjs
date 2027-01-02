@@ -220,10 +220,17 @@ async function refusedCases() {
     const r = await spawnCase(root, ['a'.repeat(5000), 'b'.repeat(5000)]);
     const evs = [];
     for (const n of await readdir(join(root, '.maddu', 'events'))) for (const l of (await readFile(join(root, '.maddu', 'events', n), 'utf8')).split('\n').filter(Boolean)) { try { evs.push(JSON.parse(l)); } catch {} }
-    ok('A16 batch command line over 8191: refused before launch', r.res?.exitCode === -1 && /8191/.test(r.res?.error || '') && (await argvFrom(out)) === null, JSON.stringify(r.res?.error));
+    ok('A16 batch command line over the limit: refused before launch', r.res?.exitCode === -1 && /8191/.test(r.res?.error || '') && (await argvFrom(out)) === null, JSON.stringify(r.res?.error));
     ok('A16 refusal recorded as a failed spawn', evs.some((e) => e.type === 'WORKER_EXITED' && e.data?.exitCode === -1));
     const p = await planWindowsLaunch(process.execPath, ['c'.repeat(33000)], process.env, root);
-    ok('A16 direct exe over 32767: refused', !!p.error && /32767/.test(p.error), p.error);
+    ok('A16 direct exe over 32767: refused', !!p.error && /3276[67]/.test(p.error), p.error);
+    // Valid boundaries must NOT be refused (exact libuv length, not an upper bound).
+    const slashes = '\\'.repeat(20000);
+    const q = await planWindowsLaunch(process.execPath, [slashes], process.env, root);
+    ok('A16 direct exe: 20000 backslashes (no spaces) is accepted', !q.error && q.args?.[0] === slashes, q.error);
+    const r2 = await spawnCase(root, ['d'.repeat(6000)]);
+    const argv2 = await argvFrom(out);
+    ok('A16 batch line of about 6100 characters is accepted and arrives intact', Array.isArray(argv2) && argv2[0]?.length === 6000, JSON.stringify(r2.res?.error || null));
     await rm(root, { recursive: true, force: true });
   }
 }
@@ -238,6 +245,18 @@ async function comspecCase() {
   ok('A17 ComSpec filtered out of the child env: parent ComSpec NOT used', !!a.command && !/evil-cmd/i.test(a.command) && /System32\\cmd\.exe$/i.test(a.command), a.command || a.error);
   const b = await planWindowsLaunch(join(bin, 'probe.cmd'), [], { ...childEnv, comspec: 'C:\\Windows\\System32\\..\\System32\\cmd.exe' }, root);
   ok('A17 child env ComSpec (any case) is used, verbatim', b.command === 'C:\\Windows\\System32\\..\\System32\\cmd.exe', b.command || b.error);
+  // Parent SystemRoot must not steer the interpreter either.
+  const savedRoot = process.env.SystemRoot; process.env.SystemRoot = 'D:\\alternate';
+  const c = await planWindowsLaunch(join(bin, 'probe.cmd'), [], { ...childEnv, SystemRoot: 'C:\\Windows' }, root);
+  ok('A17 parent SystemRoot not used; child SystemRoot is', c.command === 'C:\\Windows\\System32\\cmd.exe', c.command || c.error);
+  process.env.SystemRoot = savedRoot;
+  // Resolution uses the CHILD PATH only: a bare name that only the parent PATH can find is not found.
+  const savedPath = process.env.PATH; process.env.PATH = bin + ';' + savedPath;
+  const d = await planWindowsLaunch('probe', [], { PATH: 'C:\\maddu-s023-empty-dir', PATHEXT: '.CMD' }, root);
+  ok('A17 bare name found only on the parent PATH: not found', !!d.error && /not found/.test(d.error), d.error || d.command);
+  const e = await planWindowsLaunch('probe', [], { PATH: bin, PATHEXT: '.CMD' }, root);
+  ok('A17 bare name on the child PATH: resolved', !e.error, e.error);
+  process.env.PATH = savedPath;
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   await rm(root, { recursive: true, force: true });
 }
