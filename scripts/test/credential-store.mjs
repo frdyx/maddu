@@ -22,6 +22,7 @@ import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hermeticEnv } from './_hermetic-env.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const LIB = join(__dirname, '..', '..', 'template', 'maddu', 'runtime', 'lib');
@@ -238,7 +239,7 @@ console.log('C concurrency');
     const code = `const a = await import(${JSON.stringify(pathToFileURL(join(LIB, 'auth.mjs')).href)});
 let bad = 0; await Promise.all(Array.from({ length: 10 }, (_, i) => a.addKey(${JSON.stringify(root)}, { provider: 'xproc', value: 'sk-synthetic-S02A-${tag}-' + String(i).padStart(4, '0') + '-yyyyyyyyyy' }).catch(() => { bad++; })));
 process.stdout.write(String(bad));`;
-    const p = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, APPDATA: CFG, XDG_CONFIG_HOME: CFG }, windowsHide: true });
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code], { env: hermeticEnv({ APPDATA: CFG, XDG_CONFIG_HOME: CFG }), windowsHide: true });
     let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', (c) => resolve({ c, out }));
   });
   const [a, b] = await Promise.all([child('p1'), child('p2')]);
