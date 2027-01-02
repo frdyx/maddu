@@ -10,6 +10,8 @@ import { spawn } from 'node:child_process';
 import { append, EVENT_TYPES } from './spine.mjs';
 import { readRuntime } from './runtimes.mjs';
 import { redactText } from './secret-scan.mjs';
+import { resolveWorkerEnv } from './worker-env.mjs';
+import { captureProc, stopTree } from './process-tree.mjs';
 
 const VALID_VERDICTS = new Set(['CLEAN', 'P1', 'P2', 'P3', 'INFO']);
 
@@ -118,15 +120,31 @@ async function readReviewPolicy(repoRoot) {
   }
 }
 
-function spawnReviewer(binary, args, env, timeoutMs) {
+// S02.1: the reviewer gets the same filtered environment as a worker (never
+// the raw parent env), and a timeout stops the reviewer's whole process tree
+// through process-tree.stopTree, which checks identity before signalling.
+// The verdict on timeout stays INFO (advisory, unchanged); `stop` records what
+// the tree stop achieved so a caller can tell a clean stop from a leak.
+async function spawnReviewer(repoRoot, binary, args, env, timeoutMs) {
+  const filtered = await resolveWorkerEnv(repoRoot, process.env, null);
+  if (filtered.degraded) process.stderr.write(`maddu: ${filtered.degraded}\n`);
   return new Promise((resolve) => {
-    const proc = spawn(binary, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '', err = '';
+    const group = process.platform !== 'win32';
+    const from = Date.now();
+    const proc = spawn(binary, args, { env: { ...filtered.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: group });
+    const rec = captureProc(proc.pid, { from, to: Date.now(), group });
+    let out = '', err = '', settled = false;
+    const done = (r) => { if (!settled) { settled = true; resolve(r); } };
     proc.stdout.on('data', (b) => { out += b.toString('utf8'); });
     proc.stderr.on('data', (b) => { err += b.toString('utf8'); });
-    const t = setTimeout(() => { try { proc.kill('SIGTERM'); } catch {} resolve({ code: null, out, err, timedOut: true }); }, timeoutMs);
-    proc.on('exit', (code) => { clearTimeout(t); resolve({ code, out, err, timedOut: false }); });
-    proc.on('error', (e) => { clearTimeout(t); resolve({ code: -1, out, err: err + String(e), timedOut: false }); });
+    const t = setTimeout(async () => {
+      let stop;
+      try { stop = await stopTree(proc.pid, rec); } catch (e) { stop = { status: 'failed', detail: e.message }; }
+      if (stop.status !== 'stopped' && stop.status !== 'ended') { try { proc.kill('SIGKILL'); } catch {} }
+      done({ code: null, out, err, timedOut: true, stop: stop.status });
+    }, timeoutMs);
+    proc.on('exit', (code) => { clearTimeout(t); done({ code, out, err, timedOut: false }); });
+    proc.on('error', (e) => { clearTimeout(t); done({ code: -1, out, err: err + String(e), timedOut: false }); });
   });
 }
 
@@ -148,7 +166,7 @@ export async function runSliceReview(repoRoot, { sliceEventId, reviewer = null, 
   const args = (desc.args || []).map((a) =>
     String(a).replace('${SLICE_EVENT_ID}', sliceEventId).replace('${REPO_ROOT}', repoRoot));
   const env = { MADDU_SLICE_EVENT_ID: sliceEventId, MADDU_REPO_ROOT: repoRoot };
-  const result = await spawnReviewer(desc.binary || 'node', args, env, timeoutMs);
+  const result = await spawnReviewer(repoRoot, desc.binary || 'node', args, env, timeoutMs);
 
   const parsed = (result.timedOut || result.code !== 0)
     ? { verdict: 'INFO', findings: [], body: result.timedOut ? `# Reviewer timeout after ${timeoutMs}ms` : `# Reviewer exited ${result.code}\n\n${result.err}` }
@@ -165,7 +183,7 @@ export async function runSliceReview(repoRoot, { sliceEventId, reviewer = null, 
     data: {
       sliceEventId, verdict: parsed.verdict, findingsCount: parsed.findings.length,
       reviewerRuntime: reviewerName, reviewPath,
-      ...(result.timedOut || result.code !== 0 ? { evidence: { error: result.err || `exit ${result.code}` } } : {}),
+      ...(result.timedOut || result.code !== 0 ? { evidence: { error: result.err || `exit ${result.code}`, ...(result.timedOut ? { timeoutStop: result.stop || null } : {}) } } : {}),
     },
   });
 

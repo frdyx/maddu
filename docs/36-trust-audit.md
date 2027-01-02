@@ -62,6 +62,7 @@ emits.
 ```
 
 - Resolution: `default_deny_secrets` wins unless `per_lane[<lane>].allow` re-allows. Otherwise an arg matches if it's in `default_allow` OR in `per_lane[<lane>].allow`. Otherwise denied.
+- Applies to spawned workers AND to reviewer runtimes (`maddu review run`, auto-review). A file that cannot be read or applied (bad JSON, or a pattern that is not a string) never lets the parent environment through: the launch uses the shipped default allowlist, prints one `maddu: worker-env.json could not be ...` line, and loses any per-lane opt-ins until the file is fixed.
 - The `worker-env-policy-coherent` doctor gate FAILs if required deny prefixes are missing; WARNs on lane overrides re-allowing a secret prefix (intentional opt-in).
 
 ## Doctor gates

@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { pathsFor } from './paths.mjs';
 import { append, EVENT_TYPES, genWorkerId, normalizeParentId, isRefId } from './spine.mjs';
-import { readWorkerEnvConfig, filterEnvForWorker } from './worker-env.mjs';
+import { resolveWorkerEnv } from './worker-env.mjs';
 import { redactSpawn, redactLeaves } from './secret-scan.mjs';
 import { isValidAuthority } from './pricing.mjs';
 import { captureProc } from './process-tree.mjs';
@@ -699,13 +699,11 @@ export async function spawnWorker(repoRoot, name, opts = {}) {
   // vars (AWS_*, OPENAI_*, ANTHROPIC_API_KEY, GITHUB_TOKEN, etc.); allow
   // a known-safe baseline (PATH, HOME, USER, LANG, NODE_*, MADDU_*).
   // Operator can extend per-lane via `maddu trust env-allow`.
-  let envFilter;
-  try {
-    const envCfg = await readWorkerEnvConfig(repoRoot);
-    envFilter = filterEnvForWorker(process.env, envCfg, opts.lane || null);
-  } catch {
-    envFilter = { env: { ...process.env }, allowed: Object.keys(process.env), denied: [] };
-  }
+  // S02.1: never the raw parent env. resolveWorkerEnv degrades a bad config
+  // to the shipped default allowlist and throws only if even that fails, in
+  // which case the launch is refused here, before anything is spawned.
+  const envFilter = await resolveWorkerEnv(repoRoot, process.env, opts.lane || null);
+  if (envFilter.degraded) process.stderr.write(`maddu: ${envFilter.degraded}\n`);
   const env = {
     ...envFilter.env,
     MADDU_WORKER_ID: workerId,

@@ -139,6 +139,34 @@ export function filterEnvForWorker(rawEnv, cfg, lane) {
   return { env: out, allowed, denied };
 }
 
+export function defaultWorkerEnvConfig() {
+  return structuredClone(DEFAULT_WORKER_ENV_CONFIG);
+}
+
+// The one entry point every effectful launch uses (S02.1). It never falls
+// back to the raw parent environment: a config that cannot be read or applied
+// (a parse error, or a parseable file whose patterns are not strings, which
+// made patternMatches throw) degrades to the SHIPPED default allowlist and
+// says so in `degraded`. If even the default cannot be applied, it throws and
+// the caller must refuse to launch. Per-lane opt-ins are lost while degraded;
+// that is the safe direction.
+export async function resolveWorkerEnv(repoRoot, rawEnv, lane) {
+  let cfg = null;
+  let problem = null;
+  try { cfg = await readWorkerEnvConfig(repoRoot); } catch (err) { problem = err.message; }
+  if (cfg && typeof cfg.__source === 'string' && cfg.__source.startsWith('default-on-parse-error')) {
+    problem = cfg.__source.slice('default-on-parse-error:'.length) || 'parse error';
+  }
+  if (cfg) {
+    try {
+      const r = filterEnvForWorker(rawEnv, cfg, lane);
+      return { ...r, source: cfg.__source || 'file', degraded: problem ? `worker-env.json could not be read (${problem}); the shipped default allowlist was used` : null };
+    } catch (err) { problem = err.message; }
+  }
+  const r = filterEnvForWorker(rawEnv, defaultWorkerEnvConfig(), lane);
+  return { ...r, source: 'default-on-filter-error', degraded: `worker-env.json could not be applied (${problem || 'unknown error'}); the shipped default allowlist was used` };
+}
+
 // Convenience: add a key to a lane's allowlist.
 export async function envAllow(repoRoot, varName, lane) {
   const cfg = await readWorkerEnvConfig(repoRoot);
