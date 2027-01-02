@@ -1305,7 +1305,7 @@ that share the prefix but are never read from the environment.
 | Variable | Read by | Meaning |
 |---|---|---|
 | `MADDU_SESSION_ID` | every verb | the acting session; grammar-gated, liveness-checked against the spine (a dead id is dropped, never trusted). See [44-session-hooks.md](44-session-hooks.md). |
-| `MADDU_STATE_ROOT` | `commands/_resolve.mjs`, receipts | override the `.maddu` state root instead of walking up from cwd; a misconfigured value is a hard doctor finding. |
+| `MADDU_STATE_ROOT` | `commands/_resolve.mjs`, receipts | override the `.maddu` state root instead of walking up from cwd — honored only for a checkout inside the target folder or a worktree of the same git repository (v1.163.1); anything else, and a misconfigured value, is refused (a hard doctor finding). |
 | `MADDU_STRICT_FLAGS` | `bin/maddu.mjs` | `0` downgrades unknown-flag errors to warnings during a migration (see above). |
 | `MADDU_LANE` | `orient`, `self-test` receipts | the lane stamped on a verification receipt and on `orient`'s readout; read directly from the environment (no claim lookup happens first). |
 | `MADDU_LANE_ID` | MCP descriptors (`lib/mcp.mjs`) | the slot name an MCP registration declares for a lane id. Descriptor metadata today: `maddu mcp test` spawns the server without injecting it, and `visibleFor()` notes the spawn-time wiring as future work. |

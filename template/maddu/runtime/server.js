@@ -11,7 +11,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { findRepoRoot, pathsFor } from './lib/paths.mjs';
+import { findRepoRoot, pathsFor, ownRootPredicate, rootKeyFor } from './lib/paths.mjs';
 import { ensureSpine, append, readAll, readSince, EVENT_TYPES } from './lib/spine.mjs';
 import { readActiveReplicaId, listPartitionIds } from './lib/spine-append-core.mjs';
 import { project } from './lib/projections.mjs';
@@ -611,7 +611,7 @@ async function handleBridge(req, res, url, ctx) {
   if (path === '/bridge/experience' && req.method === 'GET') {
     const events = await readAll(repoRoot);
     const exp = deriveExperience(events);
-    const plan = planEvolution(events);
+    const plan = planEvolution(events, { isOwnRoot: await ownRootPredicate(repoRoot, events), rootKey: rootKeyFor(events) });
     const recentSignalSteps = exp.steps
       .filter((s) => Array.isArray(s.signals) && s.signals.length)
       .slice(-20)

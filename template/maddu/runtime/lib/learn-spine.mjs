@@ -23,6 +23,7 @@
 // re-mining never duplicates.
 
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 
 function argvSummary(d) {
   const argv = Array.isArray(d.argv) ? d.argv.join(' ') : '';
@@ -55,30 +56,60 @@ export function mineToolPairs(events) {
   return pairs;
 }
 
-// GATE_RAN fail → ok arcs per gateId. Returns { arcs, unresolvedFails }.
-export function mineGateArcs(events) {
-  const byGate = new Map(); // gateId → { openFails: [ev], arcs: [{fail, ok}] }
+// GATE_RAN fail → ok arcs per gateId AND checkout. Returns { arcs,
+// unresolvedFails, gatesSeen, perGate }.
+//
+// v1.163.1: a failure is recovered only by a pass in the SAME checkout
+// (data.workRoot; events without one pair with each other). Pairing per gateId
+// alone matched a test fixture's failure with the next real run's pass — most
+// of the "recoveries" on Máddu's own spine. `opts.isOwnRoot(workRoot)`, when
+// given (paths.ownRootPredicate), drops gate runs from checkouts that are not
+// this repository's before anything is counted. `opts.rootKey(workRoot)`
+// (paths.rootKeyFor) gives one checkout reached through a junction, symlink or
+// other spelling one key; without it the key is lexical.
+export function mineGateArcs(events, opts = {}) {
+  const isOwnRoot = typeof opts.isOwnRoot === 'function' ? opts.isOwnRoot : null;
+  const keyOf = typeof opts.rootKey === 'function' ? opts.rootKey : rootKey;
+  const byKey = new Map(); // gateId + checkout → { gateId, openFails: [ev], arcs: [{fail, ok, at}] }
+  let at = 0;
   for (const ev of events) {
+    at++;
     if (!ev || typeof ev !== 'object' || !ev.id || ev.type !== 'GATE_RAN') continue;
     const d = ev.data || {};
     if (!d.gateId) continue;
-    const g = byGate.get(d.gateId) || { openFails: [], arcs: [] };
+    const wr = typeof d.workRoot === 'string' && d.workRoot ? d.workRoot : null;
+    if (isOwnRoot && !isOwnRoot(wr)) continue;
+    const key = d.gateId + '\u0000' + (wr ? keyOf(wr) : '');
+    const g = byKey.get(key) || { gateId: d.gateId, openFails: [], arcs: [] };
     // Strict booleans only: the sole framework emitter coerces ok = !!result.ok
     // (gates.mjs), so non-boolean ok exists only on hand-authored events —
     // those are ignored (neither fail nor ok) rather than guessed (red-team F2).
     if (d.ok === false) g.openFails.push(ev);
-    else if (d.ok === true && g.openFails.length) g.arcs.push({ fail: g.openFails.shift(), ok: ev });
-    byGate.set(d.gateId, g);
+    else if (d.ok === true && g.openFails.length) g.arcs.push({ fail: g.openFails.shift(), ok: ev, at });
+    byKey.set(key, g);
   }
   const arcs = [];
   let unresolvedFails = 0;
-  const perGate = {};
-  for (const [gateId, g] of byGate) {
-    for (const a of g.arcs) arcs.push({ gateId, ...a });
+  // Prototype-free: a gate named `constructor` or `toString` is just a key.
+  const perGate = Object.create(null);
+  for (const g of byKey.values()) {
+    for (const a of g.arcs) arcs.push({ gateId: g.gateId, fail: a.fail, ok: a.ok, at: a.at });
     unresolvedFails += g.openFails.length;
-    perGate[gateId] = { arcs: g.arcs.length, unresolvedFails: g.openFails.length };
+    const p = perGate[g.gateId] || (perGate[g.gateId] = { arcs: 0, unresolvedFails: 0 });
+    p.arcs += g.arcs.length;
+    p.unresolvedFails += g.openFails.length;
   }
-  return { arcs, unresolvedFails, gatesSeen: byGate.size, perGate };
+  // In the order the recoveries appear in the input (the caller's order: the
+  // spine's, or learn-slice-trigger's chronological window). Ids are not a
+  // clock — two events in one second sort by their random suffix.
+  arcs.sort((a, b) => a.at - b.at);
+  for (const a of arcs) delete a.at;
+  return { arcs, unresolvedFails, gatesSeen: Object.keys(perGate).length, perGate };
+}
+
+// A checkout's comparable key: resolved, case-folded on Windows.
+function rootKey(p) {
+  return process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p);
 }
 
 // SLICE_REVIEWED with a non-clean verdict → a finding referencing its slice.
@@ -99,7 +130,7 @@ export function mineReviewFindings(events) {
 // renderDigest / the judge→write loop consume them unchanged. slug is the
 // literal corpus marker '(spine)'; sessionUuid carries the actor when the
 // event has one (null otherwise — the judge sees provenance, not a blank).
-export function spineCandidates(events) {
+export function spineCandidates(events, opts = {}) {
   const evs = Array.isArray(events) ? events : [];
   const out = [];
   for (const p of mineToolPairs(evs)) {
@@ -118,7 +149,7 @@ export function spineCandidates(events) {
       sourceEvents: [p.refusal.id, p.completion.id],
     });
   }
-  const gates = mineGateArcs(evs);
+  const gates = mineGateArcs(evs, opts);
   for (const a of gates.arcs) {
     out.push({
       id: spineCandidateId('gate', [a.gateId, a.fail.id, a.ok.id]),

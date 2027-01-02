@@ -7,6 +7,21 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### v1.163.1
+
+- **`MADDU_STATE_ROOT` is refused for a checkout that doesn't belong to the
+  target** (not inside the target folder, not a worktree of the same git
+  repository): commands fail with "points to … a different repository"
+  instead of writing into that spine; `maddu doctor` reports it as a FAIL.
+  If you set it deliberately for an unrelated folder, use a
+  `.maddu-state-root` pointer file in the checkout instead, or unset it.
+- **Library callers:** `learn-spine.mineGateArcs(events, { isOwnRoot })` and
+  `spineCandidates(events, { isOwnRoot })` pair failures and passes per
+  checkout, and `evolve.planEvolution(events, { isOwnRoot })` takes the same
+  filter (and `{ rootKey }`, from `paths.rootKeyFor(events)`, so one checkout
+  under two spellings pairs as one); build the filter with
+  `paths.ownRootPredicate(stateRoot, events)`.
+
 ### v1.163.0
 
 - **New gate `corrections-dispositioned`** (severity `warn`, never blocks).

@@ -11,6 +11,43 @@ narrative summary.
 
 ---
 
+## [v1.163.1] · 2027-01-02 · a checkout writes only its own spine
+
+A patch. `MADDU_STATE_ROOT` let any checkout write into any spine, and the learn
+miners paired a gate's failure with a pass in any checkout. Together they made
+test runs look like history: on Máddu's own spine 10,140 of 16,413 gate runs
+came from throwaway test repos, and 478 of the 530 "recoveries" `learn --spine`
+offered involved one.
+
+- **`MADDU_STATE_ROOT` is honored only for a checkout that belongs to the
+  target**: one inside the target folder (Máddu's `.maddu/worktrees` layout) or
+  a worktree of the same git repository. Anything else now fails with
+  "MADDU_STATE_ROOT points to … a different repository" instead of writing
+  that checkout's events into the target's spine. All three places that read
+  the variable ask the same question (new `lib/state-root-kinship.mjs`): every
+  command, `maddu doctor` (which now fails on it instead of recording its gate
+  runs in the other spine), and the CLI's invocation receipts and breach drain
+  (which skip a foreign target).
+- **The self-test runner starts every suite with the hermetic environment**,
+  so an exported `MADDU_STATE_ROOT` or `MADDU_SESSION_ID` no longer reaches the
+  suites (only 28 of 279 used the scrub on their own).
+- **Gate recoveries are paired per checkout.** A failure counts as recovered
+  only by a pass recorded from the same checkout (`GATE_RAN.data.workRoot`).
+  `learn --spine`, `evolve plan` (every detector) and the bridge's evolve plan
+  also leave out gate runs from checkouts that are not this repository's (new
+  `paths.ownRootPredicate`: the state root, folders inside it, live worktrees
+  of the same repository; runs with no recorded root still count). One
+  checkout reached through a junction, symlink or other spelling pairs as one
+  (`paths.rootKeyFor`).
+
+Events already on a spine stay (the spine is append-only); the miners just stop
+counting the foreign ones. Other event types carry no checkout, so test events
+of those types that reached a spine before this fix can't be told apart.
+New test `spine-isolation` (29 rows); `root-resolver` row 4 now pins the
+new rule.
+
+---
+
 ## [v1.163.0] · 2027-01-02 · enforced means proven
 
 Slice C3 of the corrections-become-checks plan. A correction now ends in one of

@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { hermeticEnv } from './_hermetic-env.mjs';
 import { dirname, join, relative } from 'node:path';
 
 const PROFILES = new Set(['smoke', 'quick', 'full']);
@@ -192,7 +193,10 @@ async function runTask(task, frameworkRoot) {
   const res = await new Promise((resolve) => {
     const child = spawn(process.execPath, task.args, {
       cwd: frameworkRoot,
-      env: { ...process.env },
+      // v1.163.1: a suite never inherits the caller's Máddu identity or roots
+      // (MADDU_STATE_ROOT, MADDU_SESSION_ID, …). With the raw environment one
+      // exported MADDU_STATE_ROOT sent every fixture's events to a real spine.
+      env: hermeticEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });

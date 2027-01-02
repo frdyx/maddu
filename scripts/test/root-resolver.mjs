@@ -71,11 +71,21 @@ async function main() {
     ok('pointer-only: workRoot is the worktree, not the primary', norm(py.workRoot) === norm(laneY));
     ok('pointer-only: stateRoot is the primary', norm(py.stateRoot) === norm(primary) && py.redirected === true);
 
-    // ── 4. env var wins over the pointer ──
+    // ── 4. env var wins over the pointer — for a target the checkout belongs to ──
+    // v1.163.1: a target the checkout does not belong to (not inside it, not
+    // the same git repository) is refused; before, any folder with .maddu/ won,
+    // which sent test fixtures' events into a developer's real spine.
     const alt = join(base, 'alt');
     await mkdir(join(alt, '.maddu'), { recursive: true });
-    const viaEnv = await resolveRoots(join(laneX, 'src'), { MADDU_STATE_ROOT: alt });
-    ok('MADDU_STATE_ROOT beats the pointer file', norm(viaEnv.stateRoot) === norm(alt) && viaEnv.redirected === true);
+    let altThrew = null;
+    try { await resolveRoots(join(laneX, 'src'), { MADDU_STATE_ROOT: alt }); } catch (e) { altThrew = e.message; }
+    ok('MADDU_STATE_ROOT naming a folder the checkout does not belong to throws', !!altThrew && /different repository/.test(altThrew), altThrew);
+    const laneZ = join(primary, '.maddu', 'worktrees', 'lane-z');
+    await mkdir(join(laneZ, '.maddu'), { recursive: true });
+    await writeFile(join(laneZ, STATE_ROOT_POINTER), join(base, 'gone-z') + '\n');
+    let viaEnv = null, viaErr = null;
+    try { viaEnv = await resolveRoots(laneZ, { MADDU_STATE_ROOT: primary }); } catch (e) { viaErr = e.message; }
+    ok('MADDU_STATE_ROOT beats the pointer file (a broken pointer is never read)', !!viaEnv && norm(viaEnv.stateRoot) === norm(primary) && viaEnv.redirected === true, viaErr || '');
     let envThrew = false;
     try { await resolveRoots(join(primary, 'src'), { MADDU_STATE_ROOT: join(base, 'nowhere') }); }
     catch { envThrew = true; }
