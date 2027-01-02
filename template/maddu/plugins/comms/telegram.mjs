@@ -77,7 +77,7 @@ export async function setToken(repoRoot, value, by = null) {
   if (!value || typeof value !== 'string') throw new Error('token value required');
   // Telegram bot tokens look like "<digits>:<35+ chars>". Sanity check.
   if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(value)) throw new Error('value does not look like a Telegram bot token');
-  return await addKey(repoRoot, { provider: PROVIDER, value, label: `bot-${value.split(':')[0]}` }, by);
+  return await addKey(repoRoot, { provider: PROVIDER, value, label: 'bot-token' }, by);
 }
 
 async function tokenStatus() {

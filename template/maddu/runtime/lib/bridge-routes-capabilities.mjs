@@ -16,7 +16,7 @@
 
 import { safeImport, listAccepted as listImportsAccepted, listRejected as listImportsRejected,
   scanForSecrets, IMPORT_KINDS } from './imports.mjs';
-import { listProviders, listKeys, addKey, removeKey, markRateLimited, activeMasked, authDirInfo } from './auth.mjs';
+import { CredentialStoreError, validateProviderId, credentialStatus, listProviders, listKeys, addKey, removeKey, markRateLimited, activeMasked, authDirInfo } from './auth.mjs';
 import { listCheckpoints, readCheckpoint, createCheckpoint, createWorktree,
   rollback as checkpointRollback, removeCheckpoint, gitAvailable } from './checkpoints.mjs';
 import { listSchedules, readSchedule, saveSchedule, removeSchedule,
@@ -55,7 +55,22 @@ export async function routeImports({ req, res, path, url, repoRoot }) {
 }
 
 // ── auth (Phase C5) — keys NEVER served raw over HTTP ─────────────────
+// v1.166.0 (S02A): a bad provider id is the caller's error (400); a damaged
+// store is a conflict the operator must repair (409, code only, no content).
+function authError(res, err, fallbackStatus) {
+  if (err instanceof CredentialStoreError) {
+    const status = err.code === 'invalid-provider' || err.code === 'label-contains-secret' ? 400 : 409;
+    return reply(res, status, { error: err.code, message: err.message });
+  }
+  return reply(res, fallbackStatus, { error: err.message });
+}
+
 export async function routeAuth({ req, res, path, repoRoot }) {
+  try { return await routeAuthInner({ req, res, path, repoRoot }); }
+  catch (err) { return authError(res, err, 500); }
+}
+
+async function routeAuthInner({ req, res, path, repoRoot }) {
   if (path === '/bridge/auth' && req.method === 'GET') {
     return reply(res, 200, { providers: await listProviders(), storage: authDirInfo() });
   }
@@ -63,10 +78,11 @@ export async function routeAuth({ req, res, path, repoRoot }) {
     const rest = path.slice('/bridge/auth/'.length);
     const m = rest.match(/^([^/]+)(?:\/(keys|active|rate-limit|keys\/[^/]+))?$/);
     if (m) {
-      const provider = decodeURIComponent(m[1]);
+      let provider;
+      try { provider = validateProviderId(decodeURIComponent(m[1])); } catch (err) { return authError(res, err, 400); }
       const sub = m[2];
       if (!sub && req.method === 'GET') {
-        return reply(res, 200, { provider, keys: await listKeys(provider), active: await activeMasked(provider) });
+        return reply(res, 200, { provider, keys: await listKeys(provider), active: await activeMasked(provider), status: await credentialStatus(provider) });
       }
       if (sub === 'keys' && req.method === 'POST') {
         const body = (await readBody(req)) || {};
@@ -74,7 +90,7 @@ export async function routeAuth({ req, res, path, repoRoot }) {
         try {
           const rec = await addKey(repoRoot, { provider, value: body.value, label: body.label || null }, body.by || null);
           return reply(res, 200, { ok: true, key: rec });
-        } catch (err) { return reply(res, 400, { error: err.message }); }
+        } catch (err) { return authError(res, err, 400); }
       }
       if (sub && sub.startsWith('keys/') && req.method === 'DELETE') {
         const keyId = decodeURIComponent(sub.slice('keys/'.length));
@@ -88,7 +104,7 @@ export async function routeAuth({ req, res, path, repoRoot }) {
         try {
           const rec = await markRateLimited(repoRoot, provider, body.keyId, body.until || null, body.by || null);
           return reply(res, 200, { ok: true, key: rec });
-        } catch (err) { return reply(res, 404, { error: err.message }); }
+        } catch (err) { return authError(res, err, 404); }
       }
       if (sub === 'active' && req.method === 'GET') {
         return reply(res, 200, { provider, active: await activeMasked(provider) });

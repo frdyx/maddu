@@ -138,13 +138,15 @@ Rejection records carry `{path, pattern}` per hit — never values.
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/bridge/auth` | — | `{providers, storage}` |
-| GET | `/bridge/auth/<provider>` | — | `{provider, keys, active}` (keys masked to `…tail4`) |
+| GET | `/bridge/auth/<provider>` | — | `{provider, keys, active, status}` (keys masked to `…tail4`; `active` is null when no key is usable) |
 | POST | `/bridge/auth/<provider>/keys` | `{value, label?, by?}` | `{ok, key}` |
 | DELETE | `/bridge/auth/<provider>/keys/<keyId>` | `{by?}` | `{ok}` |
 | POST | `/bridge/auth/<provider>/rate-limit` | `{keyId, until?, by?}` | `{ok, key}` |
 | GET | `/bridge/auth/<provider>/active` | — | `{provider, active}` |
 
-**Raw key values are never served over HTTP.** The CLI reads them directly off disk via `maddu auth reveal --confirm`.
+**Raw key values are never served over HTTP.** The CLI reads them via `maddu auth reveal --confirm`.
+
+Errors (S02A): an invalid provider id or a label holding the key value is `400 {error: "invalid-provider" | "label-contains-secret", message}`; a damaged store is `409 {error: <code>, message}` with the codes in [12-auth-and-imports.md](12-auth-and-imports.md#how-the-store-protects-itself-s02a). The message never includes file contents.
 
 ## Checkpoints
 

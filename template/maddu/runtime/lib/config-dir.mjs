@@ -26,7 +26,8 @@ export function configDir() {
 
 export async function ensureConfigDir(...segments) {
   const d = join(configDir(), ...segments);
-  await mkdir(d, { recursive: true });
+  // 0o700 at creation (S02A), not only by the chmod after it.
+  await mkdir(d, { recursive: true, mode: 0o700 });
   if (platform() !== 'win32') {
     try { await chmod(d, 0o700); } catch {}
   }

@@ -30,7 +30,20 @@ async function readStdin() {
   });
 }
 
+// v1.166.0 (S02A): a damaged store or a bad provider id is reported by its
+// code and the recovery pointer, never as a stack trace and never with content.
 export default async function authCmd(argv) {
+  try { return await authCmdInner(argv); }
+  catch (err) {
+    if (err && err.name === 'CredentialStoreError') {
+      console.error(`${ANSI.fail}auth: ${err.code}${ANSI.reset}  ${err.message}`);
+      process.exit(8);
+    }
+    throw err;
+  }
+}
+
+async function authCmdInner(argv) {
   const sub = argv[0];
   const rest = argv.slice(1);
   const { paths, auth } = await loadSpineLib();
@@ -53,6 +66,7 @@ export default async function authCmd(argv) {
     console.log(`${ANSI.bold}AUTH PROVIDERS  (${providers.length})${ANSI.reset}`);
     if (providers.length === 0) { console.log('  (none — try `maddu auth add <provider> --label … --value …`)'); return; }
     for (const p of providers) {
+      if (p.fault) { console.log(`  ${ANSI.accent}${p.provider.padEnd(16)}${ANSI.reset}  ${ANSI.fail}${p.fault}${ANSI.reset}  ${ANSI.dim}(not read; see docs/12-auth-and-imports.md#recovery)${ANSI.reset}`); continue; }
       console.log(`  ${ANSI.accent}${p.provider.padEnd(16)}${ANSI.reset}  ${p.keyCount} key${p.keyCount === 1 ? '' : 's'}  ${ANSI.dim}active tail: ${p.activeKeyTail ? '…' + p.activeKeyTail : '—'}${ANSI.reset}`);
     }
     return;
@@ -94,6 +108,7 @@ export default async function authCmd(argv) {
       const rec = await auth.addKey(repoRoot, { provider, value, label: flags.label || null }, flags.by || null);
       console.log(`${ANSI.pass}added${ANSI.reset}  ${rec.id}  …${rec.tail}  (${rec.label})`);
     } catch (err) {
+      if (err && err.name === 'CredentialStoreError') throw err;
       console.error(`${ANSI.fail}add failed:${ANSI.reset} ${err.message}`);
       process.exit(4);
     }
@@ -119,7 +134,7 @@ export default async function authCmd(argv) {
     try {
       const rec = await auth.markRateLimited(repoRoot, provider, keyId, until);
       console.log(`${ANSI.warn}rate-limited${ANSI.reset}  ${keyId}  until ${fmt(until)}`);
-    } catch (err) { console.error(err.message); process.exit(3); }
+    } catch (err) { if (err && err.name === 'CredentialStoreError') throw err; console.error(err.message); process.exit(3); }
     return;
   }
 
@@ -132,16 +147,10 @@ export default async function authCmd(argv) {
       console.error(`${ANSI.fail}reveal requires --confirm${ANSI.reset}  (this prints the raw key to stdout — be sure)`);
       process.exit(5);
     }
-    // Direct file read — never call any HTTP path with key value.
-    const { readFile } = await import('node:fs/promises');
-    const { join } = await import('node:path');
-    try {
-      const text = await readFile(join(auth.authDirInfo().path, `${provider}.json`), 'utf8');
-      const doc = JSON.parse(text);
-      const k = doc.keys.find((x) => x.id === keyId);
-      if (!k) { console.error(`${ANSI.fail}key ${keyId} not found${ANSI.reset}`); process.exit(6); }
-      process.stdout.write(k.value);
-    } catch (err) { console.error(err.message); process.exit(7); }
+    // Through the store (validated provider id, typed faults) — never HTTP.
+    const value = await auth.revealValue(provider, keyId);
+    if (value == null) { console.error(`${ANSI.fail}key ${keyId} not found${ANSI.reset}`); process.exit(6); }
+    process.stdout.write(value);
     return;
   }
 

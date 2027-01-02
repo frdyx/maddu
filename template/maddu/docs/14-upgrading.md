@@ -7,6 +7,23 @@ See [`upgrade-policy.md`](upgrade-policy.md).
 What a release changes for a project built on Máddu, when it changes anything
 beyond Máddu's own files.
 
+### Unreleased (credentials, S02A)
+
+- Credential stores are checked when read. A store that is unreadable,
+  corrupt, of an unknown shape, not a regular file or (POSIX) readable by
+  others now stops with a code instead of reading as empty, and nothing
+  writes over it. See
+  [12-auth-and-imports.md](12-auth-and-imports.md#recovery) for each code
+  and how to repair it. On POSIX, a store file that is not `0600` and
+  owned by you is refused until you `chmod 600` it.
+- Provider ids must be 1-64 letters, digits, `.`, `_` or `-`. The bridge
+  answers a bad id with 400 and a damaged store with 409.
+- When every key is rate-limited, no key is handed out (it used to pick
+  the one expiring soonest). `GET /bridge/auth/<provider>` has a new
+  `status` field, and `active` is null when no key is usable.
+- Telegram and Discord token labels are now `bot-token`; existing
+  labels are kept until the token is set again.
+
 ### v1.165.0
 
 - Event contract **1.26.0** (additive). `WORKER_SPAWN_INTENT` is written
