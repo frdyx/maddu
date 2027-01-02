@@ -311,9 +311,10 @@ function renderAgentBlock(corrections) {
   lines.push(LEARN_MARKER_BEGIN);
   lines.push('## Learned corrections (project facts)');
   lines.push('');
-  lines.push('_Distilled by `maddu learn` from past failed→succeeded tool calls in this');
-  lines.push('repo. These describe THIS project — its paths, commands, and quirks — not the');
-  lines.push('Máddu framework. Edit freely; `maddu learn` rewrites only between the markers._');
+  lines.push('_Written by `maddu learn` (from failed→succeeded tool calls) and by');
+  lines.push('`maddu correct resolve --prose` (the operator\'s own corrections). These describe');
+  lines.push('THIS project — its paths, commands, and quirks — not the Máddu framework. Edit');
+  lines.push('freely outside the markers; both rewrite only between them._');
   lines.push('');
   if (!corrections.length) {
     lines.push('_(none yet)_');

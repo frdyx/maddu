@@ -171,7 +171,19 @@ export function recencyGateVerdict(events, integrity, { kind, ttlMs, nowMs, prof
   if (rec.latestAnyValid) {
     const d = rec.latestAnyValid.data;
     let why;
-    if (!rec.newestInWindow) why = 'newest receipt has a future or out-of-window timestamp — not trusted for recency';
+    if (!rec.newestInWindow) {
+      // v1.163.2: say which — an old receipt was reported as "future or
+      // out-of-window", which read like a clock fault.
+      const stale = isStaleTs(rec.latestAnyValid.ts || null, nowMs, { ttlMs });
+      if (stale === 'expired') {
+        const ageD = Math.floor((nowMs - Date.parse(rec.latestAnyValid.ts)) / 86400000);
+        why = `newest receipt is older than ${ttlLabel} (${ageD}d, ${String(rec.latestAnyValid.ts).slice(0, 10)}) — run the suite again`;
+      } else if (stale === 'future-ts') {
+        why = `newest receipt is dated in the future (${rec.latestAnyValid.ts}) — not trusted for recency`;
+      } else {
+        why = 'newest receipt has no valid timestamp — not trusted for recency';
+      }
+    }
     else if (d.result !== 'pass') why = `last run FAILED (${(d.counts && d.counts.fail) || '?'} failure(s))`;
     else if (d.complete !== true) why = 'last run was partial (--only/--skip/--changed/--scenario) — not a full profile';
     else why = `last run profile "${d.profile || '?'}" does not qualify (need quick/full)`;

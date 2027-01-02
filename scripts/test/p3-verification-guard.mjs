@@ -213,7 +213,7 @@ function ran(id, kind, startedId, { profile = null, result = 'pass', complete = 
     started('s2', 'project-test', 'quick', iso(-DAY)), ran('r2', 'project-test', 's2', { profile: 'quick', result: 'pass', ts: iso(60 * 60 * 1000) }),
   ];
   v = vr.recencyGateVerdict(ev, 'ok', { kind: 'project-test', ttlMs: ttl, nowMs: NOW, profileOk, label: 'x', ttlLabel: '14d' });
-  ok('older pass + newer future run → non-green (out-of-window)', v.ok === false && /out-of-window/.test(v.message));
+  ok('older pass + newer future run → non-green (dated in the future)', v.ok === false && /in the future/.test(v.message));
 }
 
 // ── Part 3: confident verification-claim detection ───────────────────────────
