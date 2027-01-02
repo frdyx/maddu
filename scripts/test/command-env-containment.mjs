@@ -88,6 +88,9 @@ function envAsserts(label, keys, { optedIn = false } = {}) {
 
 const BAD_CONFIG = JSON.stringify({ schemaVersion: 1, default_allow: ['*'], default_deny_secrets: [null] });
 const SHAPE_ERROR_OPT_IN = JSON.stringify({ schemaVersion: 1, default_allow: 7, per_lane: { '@checks': { allow: [SECRET_KEY] }, '@replay': { allow: [SECRET_KEY] } } });
+const BAD_VERSION_OPT_IN = JSON.stringify({ schemaVersion: [], per_lane: { '@checks': { allow: [SECRET_KEY] } } });
+const ARRAY_LANE = JSON.stringify({ schemaVersion: 1, per_lane: { '@checks': [SECRET_KEY] } });
+const UNPARSEABLE = '{ not json';
 const CHECKS_OPT_IN = JSON.stringify({ schemaVersion: 1, default_allow: ['PATH', 'Path'], default_deny_secrets: [], per_lane: { '@checks': { allow: [UNKNOWN_KEY] } } });
 
 // ── declared cmd checks ────────────────────────────────────────────────────
@@ -156,14 +159,15 @@ async function checkBigRedactionCase() {
   await writeFile(join(root, 'noisy.js'),
     `process.stdout.write('x'.repeat(100000) + '\\n');\n` +
     `process.stdout.write(${JSON.stringify(pem)} + '\\n');\n` +
-    `process.stdout.write('y'.repeat(495) + '${tok}' + '\\n');\n` +
+    `process.stdout.write('y'.repeat(494) + ' ${tok}' + '\\n');\n` +
     `process.stdout.write(${JSON.stringify(body.split('\n')[0])} + '\\n');\n` +
     "process.exit(1);\n");
   await writeChecks(root, [{ id: 'noisy', kind: 'cmd', run: `${NODE} noisy.js`, runIn: ['check'], fix: 'x', timeoutMs: 20000 }]);
   const res = await runChecks({ workRoot: root, spawn: 'check' });
   const joined = (res.results[0]?.output || []).join('\n');
   ok(`${label}: no PEM body line survives`, !/IIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7/.test(joined), joined.slice(0, 200));
-  ok(`${label}: token straddling the 500-char clip not kept`, !joined.includes(tok) && !joined.includes(tok.slice(0, 10)));
+  ok(`${label}: token straddling the 500-char clip not kept, not even its prefix`, !joined.includes('ghp_'));
+  ok(`${label}: that line was redacted before clipping (marker present)`, /y{494} \[RED/.test(joined), (joined.match(/y{494}.{0,20}/) || [''])[0].slice(494));
   ok(`${label}: output bounded`, (res.results[0]?.output || []).length <= 20 && joined.length < 20 * 520);
   await rm(root, { recursive: true, force: true });
 }
@@ -288,6 +292,9 @@ await checkEnvCase('DC1 cmd check default config', undefined);
 await checkEnvCase('DC2 cmd check invalid config', BAD_CONFIG);
 await checkEnvCase('DC3 cmd check @checks opt-in (control)', CHECKS_OPT_IN, { optedIn: true });
 await checkEnvCase('DC2b cmd check wrong-typed field with per-lane secret opt-in', SHAPE_ERROR_OPT_IN);
+await checkEnvCase('DC2c cmd check wrong-typed schemaVersion with secret opt-in', BAD_VERSION_OPT_IN);
+await checkEnvCase('DC2d cmd check per-lane entry that is an array', ARRAY_LANE);
+await checkEnvCase('DC2e cmd check unparseable config', UNPARSEABLE);
 await checkDeniedCase();
 await checkGrantsCase();
 await checkPolicyRootCase();

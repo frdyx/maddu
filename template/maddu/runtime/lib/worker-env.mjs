@@ -62,11 +62,17 @@ export function readWorkerEnvConfigSync(repoRoot) {
   }
   try {
     const cfg = JSON.parse(readFileSync(p, 'utf8'));
-    if (cfg.schemaVersion !== 1) cfg.schemaVersion = 1;
     // A MISSING field takes the default (legacy). A field that is PRESENT with
     // the wrong type is recorded, not silently replaced: replacing it would let
     // the rest of an invalid file (per-lane secret opt-ins) apply (S02.2 r1).
     const shape = [];
+    if (cfg.schemaVersion !== undefined && cfg.schemaVersion !== 1) shape.push(`schemaVersion is ${JSON.stringify(cfg.schemaVersion)}, not 1`);
+    if (cfg.per_lane && typeof cfg.per_lane === 'object' && !Array.isArray(cfg.per_lane)) {
+      for (const [lane, v] of Object.entries(cfg.per_lane)) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) shape.push(`per_lane.${lane} is not an object`);
+        else if (v.allow !== undefined && !Array.isArray(v.allow)) shape.push(`per_lane.${lane}.allow is not an array`);
+      }
+    }
     if (cfg.default_allow !== undefined && !Array.isArray(cfg.default_allow)) shape.push('default_allow is not an array');
     if (cfg.default_deny_secrets !== undefined && !Array.isArray(cfg.default_deny_secrets)) shape.push('default_deny_secrets is not an array');
     if (cfg.per_lane !== undefined && (cfg.per_lane === null || typeof cfg.per_lane !== 'object' || Array.isArray(cfg.per_lane))) shape.push('per_lane is not an object');
@@ -74,6 +80,7 @@ export function readWorkerEnvConfigSync(repoRoot) {
     if (!Array.isArray(cfg.default_allow)) cfg.default_allow = DEFAULT_WORKER_ENV_CONFIG.default_allow.slice();
     if (!Array.isArray(cfg.default_deny_secrets)) cfg.default_deny_secrets = DEFAULT_WORKER_ENV_CONFIG.default_deny_secrets.slice();
     if (!cfg.per_lane || typeof cfg.per_lane !== 'object') cfg.per_lane = {};
+    cfg.schemaVersion = 1;
     cfg.__source = 'file';
     return cfg;
   } catch (err) {
