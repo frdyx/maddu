@@ -63,6 +63,14 @@ export function readWorkerEnvConfigSync(repoRoot) {
   try {
     const cfg = JSON.parse(readFileSync(p, 'utf8'));
     if (cfg.schemaVersion !== 1) cfg.schemaVersion = 1;
+    // A MISSING field takes the default (legacy). A field that is PRESENT with
+    // the wrong type is recorded, not silently replaced: replacing it would let
+    // the rest of an invalid file (per-lane secret opt-ins) apply (S02.2 r1).
+    const shape = [];
+    if (cfg.default_allow !== undefined && !Array.isArray(cfg.default_allow)) shape.push('default_allow is not an array');
+    if (cfg.default_deny_secrets !== undefined && !Array.isArray(cfg.default_deny_secrets)) shape.push('default_deny_secrets is not an array');
+    if (cfg.per_lane !== undefined && (cfg.per_lane === null || typeof cfg.per_lane !== 'object' || Array.isArray(cfg.per_lane))) shape.push('per_lane is not an object');
+    if (shape.length) cfg.__shapeError = shape.join('; ');
     if (!Array.isArray(cfg.default_allow)) cfg.default_allow = DEFAULT_WORKER_ENV_CONFIG.default_allow.slice();
     if (!Array.isArray(cfg.default_deny_secrets)) cfg.default_deny_secrets = DEFAULT_WORKER_ENV_CONFIG.default_deny_secrets.slice();
     if (!cfg.per_lane || typeof cfg.per_lane !== 'object') cfg.per_lane = {};
@@ -88,7 +96,14 @@ async function writeWorkerEnvConfig(repoRoot, cfg) {
 
 // Glob-ish pattern: matches if pattern equals var, or pattern is `PFX_*`
 // and var starts with `PFX_`.
+// Windows environment names are case-insensitive: `Path` IS `PATH`, and a
+// child reads `MADDU_session_id` as MADDU_SESSION_ID. Matching (allow, deny,
+// scrub) is therefore case-insensitive on win32 (S02.2 r1).
+const ENV_CASE_INSENSITIVE = process.platform === 'win32';
 function patternMatches(pattern, varName) {
+  if (ENV_CASE_INSENSITIVE && typeof pattern === 'string' && typeof varName === 'string') {
+    pattern = pattern.toUpperCase(); varName = varName.toUpperCase();
+  }
   if (!pattern || !varName) return false;
   if (pattern === varName) return true;
   if (pattern.endsWith('_*')) {
@@ -207,7 +222,7 @@ export function resolveWorkerEnvSync(repoRoot, rawEnv, lane) {
   }
   if (cfg) {
     let bad;
-    try { bad = validateWorkerEnvConfig(cfg); } catch (err) { bad = `could not be checked (${err.message})`; }
+    try { bad = cfg.__shapeError || validateWorkerEnvConfig(cfg); } catch (err) { bad = `could not be checked (${err.message})`; }
     if (bad) { problem = `is invalid (${bad})`; cfg = null; }
   }
   if (cfg) {
@@ -240,11 +255,16 @@ const COMMAND_ENV_SCRUB = [
   'CLAUDE_ENV_FILE',
 ];
 
+function scrubKeys(env) {
+  const want = new Set(ENV_CASE_INSENSITIVE ? COMMAND_ENV_SCRUB.map((k) => k.toUpperCase()) : COMMAND_ENV_SCRUB);
+  return Object.keys(env).filter((k) => want.has(ENV_CASE_INSENSITIVE ? k.toUpperCase() : k));
+}
+
 export function resolveCommandEnvSync(repoRoot, rawEnv, purpose) {
   if (!COMMAND_PURPOSES.includes(purpose)) throw new Error(`unknown command purpose ${JSON.stringify(purpose)}`);
   const r = resolveWorkerEnvSync(repoRoot, rawEnv, purpose);
   const scrubbed = [];
-  for (const k of COMMAND_ENV_SCRUB) if (k in r.env) { delete r.env[k]; scrubbed.push(k); }
+  for (const k of scrubKeys(r.env)) { delete r.env[k]; scrubbed.push(k); }
   return { ...r, scrubbed };
 }
 
@@ -252,7 +272,7 @@ export function resolveCommandEnvSync(repoRoot, rawEnv, purpose) {
 // same scrub. Never the raw parent env.
 export function defaultCommandEnv(rawEnv) {
   const r = filterEnvForWorker(rawEnv, defaultWorkerEnvConfig(), null);
-  for (const k of COMMAND_ENV_SCRUB) delete r.env[k];
+  for (const k of scrubKeys(r.env)) delete r.env[k];
   return r.env;
 }
 

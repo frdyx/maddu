@@ -394,20 +394,35 @@ async function runJsonPathCheck(workRoot, check) {
 const OUTPUT_RETAIN = 64 * 1024;
 const OUTPUT_LINE_CHARS = 500;
 const DRAIN_MS = 1500;
-async function runCmdCheck(workRoot, check, spawnGrant, deps = {}) {
+// Evidence text: redact the WHOLE retained tail first (multi-line shapes such
+// as a PEM block need their context), then select lines, then clip. If the
+// tail was cut, its first partial line is dropped, and any line that is only a
+// long base64 run (a key body whose BEGIN line fell outside the tail) is
+// replaced. Best-effort, not a guarantee (S02.2 r1).
+const B64_LINE = /^[A-Za-z0-9+/=]{40,}$/;
+function evidenceLines(text, trimmed) {
+  if (trimmed) { const i = text.indexOf('\n'); text = i < 0 ? '' : text.slice(i + 1); }
+  const red = redactText(text).text;
+  return red.split(/\r?\n/).filter(Boolean)
+    .map((l) => (B64_LINE.test(l.trim()) ? '[REDACTED:base64-line]' : l))
+    .slice(-LIMITS.outputLines)
+    .map((l) => (l.length > OUTPUT_LINE_CHARS ? l.slice(0, OUTPUT_LINE_CHARS) + '…' : l));
+}
+
+async function runCmdCheck(workRoot, check, spawnGrant, deps = {}, policyRoot = workRoot) {
   if (typeof spawnGrant !== 'string' || !check.runIn.includes(spawnGrant)) {
     return { status: 'skipped', summary: `not run here (runIn: ${check.runIn.join(', ')})` };
   }
   let envRes;
-  try { envRes = resolveCommandEnvSync(workRoot, process.env, '@checks'); }
+  try { envRes = resolveCommandEnvSync(policyRoot, process.env, '@checks'); }
   catch (err) { return { status: 'fail', outcome: 'error', summary: `not run: no safe environment could be built (${err.message})` }; }
   if (envRes.degraded) process.stderr.write(`maddu: ${envRes.degraded}\n`);
   const r = await new Promise((resolve) => {
-    let out = '';
+    let out = '', trimmed = false;
     let settled = false, timedOut = false, child = null, exitCode = null, exitSignal = null;
-    const keep = (b) => { out += b.toString('utf8'); if (out.length > OUTPUT_RETAIN) out = out.slice(-OUTPUT_RETAIN); };
+    const keep = (b) => { out += b.toString('utf8'); if (out.length > OUTPUT_RETAIN) { out = out.slice(-OUTPUT_RETAIN); trimmed = true; } };
     const release = () => { try { child?.stdout?.destroy(); } catch {} try { child?.stderr?.destroy(); } catch {} };
-    const done = (v) => { if (!settled) { settled = true; release(); resolve({ ...v, out }); } };
+    const done = (v) => { if (!settled) { settled = true; release(); resolve({ ...v, out, trimmed }); } };
     const from = Date.now();
     try {
       child = spawn(check.run, { shell: true, cwd: workRoot, env: envRes.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -427,11 +442,14 @@ async function runCmdCheck(workRoot, check, spawnGrant, deps = {}) {
     child.on('exit', (code, sig) => { exitCode = code; exitSignal = sig; clearTimeout(t); if (!timedOut) setTimeout(release, DRAIN_MS).unref?.(); });
     child.on('close', (code, sig) => { if (!timedOut) done({ status: code ?? exitCode, signal: sig || exitSignal }); });
   });
-  const output = r.out.split(/\r?\n/).filter(Boolean).slice(-LIMITS.outputLines)
-    .map((l) => redactText(l.length > OUTPUT_LINE_CHARS ? l.slice(0, OUTPUT_LINE_CHARS) + '…' : l).text);
+  const output = evidenceLines(r.out, r.trimmed);
   if (r.timedOut) {
     const s = r.stop;
-    const how = s.status === 'stopped' || s.status === 'ended' ? 'its process tree was stopped' : `its process tree was NOT confirmed stopped (${s.status}${s.code ? ` ${s.code}` : ''})`;
+    // 'ended' = the shell was already gone when the stop looked; its
+    // descendants were NOT examined, so this must not read as a tree stop.
+    const how = s.status === 'stopped' ? 'its process tree was stopped'
+      : s.status === 'ended' ? 'the shell had already exited; its descendants were not confirmed stopped'
+      : `its process tree was NOT confirmed stopped (${s.status}${s.code ? ` ${s.code}` : ''})`;
     return { status: 'fail', summary: `timed out after ${check.timeoutMs}ms; ${how}`, output, stop: { status: s.status, attempts: s.attempts, coverage: s.coverage, ...(s.code ? { code: s.code } : {}) } };
   }
   if (r.error) return { status: 'fail', summary: `could not run the command (${r.error.code || r.error.message})`, output };
@@ -447,7 +465,9 @@ async function runCmdCheck(workRoot, check, spawnGrant, deps = {}) {
 //   onlyId  run one check.
 // → { exists, error, results: [{ id, kind, severity, status, summary, ... }],
 //     gate: { ok, status?, message, evidence }, failed: boolean }
-export async function runChecks({ workRoot, spawn = null, onlyId = null, deps = {} }) {
+// policyRoot: where worker-env.json lives (the STATE root; `maddu trust
+// env-allow` writes there). Defaults to workRoot for a self-rooted checkout.
+export async function runChecks({ workRoot, policyRoot = null, spawn = null, onlyId = null, deps = {} }) {
   const loaded = await loadChecks(workRoot);
   const rel = '.maddu/config/checks.json';
   if (!loaded.exists) {
@@ -474,7 +494,7 @@ export async function runChecks({ workRoot, spawn = null, onlyId = null, deps = 
     let r;
     try {
       if (c.kind === 'json-path') r = await runJsonPathCheck(workRoot, c);
-      else if (c.kind === 'cmd') r = await runCmdCheck(workRoot, c, spawn, deps);
+      else if (c.kind === 'cmd') r = await runCmdCheck(workRoot, c, spawn, deps, policyRoot || workRoot);
       else r = await runPatternCheck(workRoot, c, visible, baseline);
     } catch (err) {
       r = { status: 'fail', outcome: 'error', summary: `check crashed: ${err.message || err}` };

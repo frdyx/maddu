@@ -355,10 +355,11 @@ export async function runReplay({ workRoot, stateRoot, sha, spine, actor = null,
   }
 
   const timeoutMs = replayTimeoutMs();
-  // Policy from the real work root (trusted), under the `@replay` pseudo-lane.
+  // Policy from the real checkout's STATE root (trusted; where `trust
+  // env-allow` writes), never the clone, under the `@replay` pseudo-lane.
   let env;
   try {
-    const res = resolveCommandEnvSync(workRoot, process.env, '@replay');
+    const res = resolveCommandEnvSync(stateRoot || workRoot, process.env, '@replay');
     if (res.degraded) process.stderr.write(`maddu: ${res.degraded}\n`);
     env = res.env;
   } catch { env = defaultCommandEnv(process.env); }
