@@ -329,6 +329,118 @@ console.log('K compatibility');
   ok('K3 revealValue returns the value for a valid provider and key', (await auth.revealValue?.('legacy', 'key_0123456789abcdef')) === V1);
 }
 
+// ── R round-1 review findings (Codex on 9b17eed) ────────────────────────────
+console.log('R review findings');
+{
+  // R1: auth/ (and maddu/) must be real directories, not links/junctions.
+  const { symlink } = await import('node:fs/promises');
+  const elsewhere = join(CFG, 'elsewhere'); await mkdir(elsewhere, { recursive: true });
+  await rm(AUTH, { recursive: true, force: true });
+  let made = true;
+  try { await symlink(elsewhere, AUTH, 'junction'); } catch { made = false; }
+  if (made) {
+    ok('R1 an auth dir that is a junction/link is unsafe-dir (read)', (await codeOf(auth.listKeys('anthropic'))) === 'unsafe-dir');
+    ok('R1 ... and (write), with nothing written through it', (await codeOf(auth.addKey(root, { provider: 'anthropic', value: V1 }))) === 'unsafe-dir' && (await readdir(elsewhere)).length === 0, JSON.stringify(await readdir(elsewhere)));
+    ok('R1 ... and listProviders refuses too', (await codeOf(auth.listProviders())) === 'unsafe-dir');
+    await rm(AUTH, { force: true, recursive: false }).catch(async () => { const { unlink } = await import('node:fs/promises'); await unlink(AUTH).catch(() => {}); });
+  } else skip('R1 junction auth dir', 'cannot create a junction/link here');
+  await resetAuth();
+}
+{
+  // R2: a rename that reports failure is judged by reading the file back.
+  await resetAuth();
+  await auth.addKey(root, { provider: 'anthropic', value: V1 });
+  const f = join(AUTH, 'anthropic.json');
+  const before = await bytes(f);
+  let restore = setOps({ rename: async () => { throw Object.assign(new Error('synthetic'), { code: 'EIO' }); }, readBack: async () => { throw Object.assign(new Error('synthetic read-back failure'), { code: 'EIO' }); } });
+  let e = await errOf(auth.addKey(root, { provider: 'anthropic', value: V2 }));
+  restore();
+  ok('R2 rename failed and the read-back failed: commit-unconfirmed, never "unchanged"', e?.code === 'commit-unconfirmed', e?.code);
+  restore = setOps({ rename: async () => { throw Object.assign(new Error('synthetic'), { code: 'EIO' }); } });
+  e = await errOf(auth.addKey(root, { provider: 'anthropic', value: V2 }));
+  restore();
+  ok('R2 rename failed, the file still holds the previous bytes: write-failed', e?.code === 'write-failed' && Buffer.compare(before, await bytes(f)) === 0, e?.code);
+  await resetAuth();
+  restore = setOps({ rename: async () => { throw Object.assign(new Error('synthetic'), { code: 'EIO' }); } });
+  e = await errOf(auth.addKey(root, { provider: 'fresh', value: V2 }));
+  restore();
+  ok('R2 first write, rename failed, still no file: write-failed and no store', e?.code === 'write-failed' && (await bytes(join(AUTH, 'fresh.json'))) === null, e?.code);
+}
+{
+  // R3: a temp copy that cannot be removed is reported, never swallowed.
+  await resetAuth();
+  const restore = setOps({ sync: async () => { throw Object.assign(new Error('synthetic'), { code: 'EIO' }); }, unlinkTemp: async () => { throw Object.assign(new Error('synthetic'), { code: 'EBUSY' }); } });
+  const e = await errOf(auth.addKey(root, { provider: 'anthropic', value: V1 }));
+  restore();
+  ok('R3 unremovable temp copy: the error names it and says to delete it', e?.code === 'write-failed' && e?.residue && /delete it/.test(e.message) && !e.message.includes(V1), e?.message);
+  for (const n of await residue()) await rm(join(AUTH, n), { force: true });
+}
+{
+  // R4: the store lock never exists without an owner; only a proven-dead
+  // same-host holder is taken over.
+  const { hostname } = await import('node:os');
+  await resetAuth();
+  const lock = join(AUTH, '.lk.lock');
+  let restore = setOps({ lockWaitMs: 400 });
+  await writeFile(lock, JSON.stringify({ ownerId: 'live', pid: process.pid, host: hostname() }));
+  ok('R4 a live holder is waited for, then locked (never stolen)', (await codeOf(auth.addKey(root, { provider: 'lk', value: V1 }))) === 'locked' && JSON.parse(await readFile(lock, 'utf8')).ownerId === 'live');
+  await writeFile(lock, '');
+  ok('R4 an ownerless (empty) lock file is not reclaimed', (await codeOf(auth.addKey(root, { provider: 'lk', value: V1 }))) === 'locked');
+  const dead = await new Promise((res) => { const p = spawn(process.execPath, ['-e', '0'], { windowsHide: true }); p.on('close', () => res(p.pid)); });
+  await writeFile(lock, JSON.stringify({ ownerId: 'dead', pid: dead, host: hostname() }));
+  ok('R4 a same-host holder whose pid is dead is taken over', (await codeOf(auth.addKey(root, { provider: 'lk', value: V1 }))) === 'resolved');
+  ok('R4 the lock is released after the change', (await bytes(lock)) === null);
+  restore();
+  const lockSrc = await readFile(join(LIB, 'auth.mjs'), 'utf8');
+  ok('R4 the store lock is published with link() from a temp file holding the owner', /await link\(tmp, lockPath\)/.test(lockSrc) && !/withAppendLock/.test(lockSrc));
+}
+{
+  // R5: metadata is validated and masks come from the value.
+  await resetAuth();
+  const f = join(AUTH, 'meta.json');
+  await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'meta', keys: [{ id: 'key_m', label: V1, tail: 'WRONG-TAIL', value: V1, rateLimitedUntil: null }] }));
+  const keys = await auth.listKeys('meta');
+  ok('R5 a stored label holding the value is hidden', keys[0] && !keys[0].label.includes(V1), keys[0]?.label);
+  ok('R5 the tail is derived from the value, not the file', keys[0]?.tail === V1.slice(-4), keys[0]?.tail);
+  const r = await http(root, 'GET', '/bridge/auth/meta');
+  ok('R5 bridge: neither the label nor the wrong tail leaks', !r.body.includes(V1) && !r.body.includes('WRONG-TAIL'), r.body.slice(0, 200));
+  await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'meta', keys: [{ id: 'key_m', value: V1, rateLimitedUntil: 'not a date' }] }));
+  ok('R5 an invalid timestamp is invalid-schema (not "ready")', (await codeOf(auth.listKeys('meta'))) === 'invalid-schema');
+  await writeFile(f, JSON.stringify({ schemaVersion: 1, provider: 'meta', keys: [{ id: 'key_m', value: V1, label: 42 }] }));
+  ok('R5 a non-string label is invalid-schema', (await codeOf(auth.listKeys('meta'))) === 'invalid-schema');
+}
+{
+  // R6: a change whose spine event cannot be appended keeps the event in the
+  // store and records it on the next change, in order.
+  await resetAuth();
+  const r7 = await makeRoot();
+  await rm(join(r7, '.maddu', 'events'), { recursive: true, force: true });
+  await writeFile(join(r7, '.maddu', 'events'), 'not a directory');
+  const e = await errOf(auth.addKey(r7, { provider: 'aud', value: V1 }));
+  ok('R6 spine append failed: audit-pending, the change stands', e?.code === 'audit-pending' && (await auth.listKeys('aud')).length === 1, e?.code);
+  const pend = JSON.parse(await readFile(join(AUTH, 'aud.json'), 'utf8')).pendingAudit || [];
+  ok('R6 the event is kept in the store, with no value in it', pend.length === 1 && pend[0].event.type === 'AUTH_KEY_ADDED' && !JSON.stringify(pend).includes(V1));
+  await rm(join(r7, '.maddu', 'events'), { force: true });
+  await mkdir(join(r7, '.maddu', 'events'));
+  await auth.addKey(r7, { provider: 'aud', value: V2 });
+  const added = (await events(r7)).filter((x) => x.type === 'AUTH_KEY_ADDED').map((x) => x.data.tail);
+  ok('R6 the next change records the pending event first, then its own', JSON.stringify(added) === JSON.stringify([V1.slice(-4), V2.slice(-4)]), JSON.stringify(added));
+  ok('R6 pendingAudit is cleared once recorded', JSON.parse(await readFile(join(AUTH, 'aud.json'), 'utf8')).pendingAudit === undefined);
+}
+{
+  // A change with no events (a lastUsedAt refresh) is a single commit.
+  await resetAuth();
+  await auth.addKey(root, { provider: 'one', value: V1 });
+  let commits = 0;
+  const { rename } = await import('node:fs/promises');
+  const restore = setOps({ rename: async (a, b) => { commits++; return rename(a, b); } });
+  const doc = JSON.parse(await readFile(join(AUTH, 'one.json'), 'utf8')); doc.keys[0].lastUsedAt = '2020-01-01T00:00:00.000Z';
+  await writeFile(join(AUTH, 'one.json'), JSON.stringify(doc));
+  await auth.activeValue(root, 'one');
+  restore();
+  ok('R7 a stale lastUsedAt refresh is one commit', commits === 1, String(commits));
+}
+
 await rm(CFG, { recursive: true, force: true }).catch(() => {});
 await rm(root, { recursive: true, force: true }).catch(() => {});
 console.log(`credential-store: ${pass} passed, ${fail} failed${notRun ? `, ${notRun} not run` : ''}`);

@@ -29,21 +29,27 @@
 //     committed, anything else is `write-failed` / `commit-unconfirmed`.
 //     Durability: fsync of file and (POSIX) directory; Windows has no
 //     directory fsync, so a power cut right after a write may lose that write.
-//   • Read-modify-write runs under a per-provider lock file in auth/ (the
-//     append-lock protocol: O_EXCL create, same-host dead-pid steal only), so
-//     the bridge, a CLI and the comms loop never lose each other's updates.
+//   • Read-modify-write runs under a per-provider lock file in auth/, so the
+//     bridge, a CLI and the comms loop never lose each other's updates. The
+//     lock is published with link() from a temp file holding its owner record,
+//     so it never exists without an owner (append-lock's bodyless-reclaim
+//     window does not apply); only a same-host holder proven dead is stolen.
+//   • auth/ and its parent maddu/ must be real directories (no link or
+//     junction); on POSIX auth/ must be ours and 0700 (`unsafe-dir`).
+//   • Spine events for a change are stored in the file (pendingAudit) in the
+//     same commit, then appended and cleared: a failed append is retried on
+//     the next change instead of being lost (`audit-pending` says so).
 //   • No usable key (all rate-limited) is a hold: activeValue returns null and
 //     credentialStatus says `all-rate-limited` with the earliest ready time.
 //     It never hands out a key that is still rate-limited.
 
-import { readFile, readdir, chmod, unlink, open, rename, lstat } from 'node:fs/promises';
+import { readFile, readdir, chmod, unlink, open, rename, lstat, link, writeFile } from 'node:fs/promises';
 import { constants as FS } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
-import { platform } from 'node:os';
+import { platform, hostname } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { append, EVENT_TYPES } from './spine.mjs';
 import { configDir, ensureConfigDir } from './config-dir.mjs';
-import { withAppendLock } from './append-lock.mjs';
 
 const WIN = () => platform() === 'win32';
 const LOCK_WAIT_MS = 15_000;
@@ -68,6 +74,8 @@ const HINTS = {
   'write-failed': 'the new store could not be written; the previous file is unchanged',
   'commit-unconfirmed': 'the store was renamed into place but reading it back did not match; check it before retrying',
   'locked': 'another process is holding the store lock',
+  'unsafe-dir': 'the auth directory (or its parent) is a link/junction, not a directory, or (POSIX) not private to you',
+  'audit-pending': 'the change was saved, but its spine event could not be recorded yet; it is kept in the store and recorded on the next change',
 };
 function fault(code, provider, detail = null) {
   const d = detail ? ` (${String(detail).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)})` : '';
@@ -91,8 +99,28 @@ function authDir() {
   return join(configDir(), 'auth');
 }
 
+// maddu/ and maddu/auth/ are Máddu's own levels: each must be a real
+// directory, never a link or junction (Node reports a junction as a link);
+// on POSIX both must be ours and auth/ private. Levels above (APPDATA, a
+// redirected profile) are the OS's business and are not second-guessed.
+async function guardAuthDir() {
+  const uid = !WIN() && typeof process.getuid === 'function' ? process.getuid() : null;
+  for (const [d, priv] of [[configDir(), false], [authDir(), true]]) {
+    let st;
+    try { st = await lstat(d); } catch (e) {
+      if (e.code === 'ENOENT') continue;
+      throw fault('unsafe-dir', '(directory)', e.code);
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) throw fault('unsafe-dir', '(directory)');
+    if (uid != null && (st.uid !== uid || (priv && (st.mode & 0o077) !== 0))) throw fault('unsafe-dir', '(directory)');
+  }
+  return authDir();
+}
+
 async function ensureDir() {
-  return ensureConfigDir('auth');
+  await guardAuthDir(); // refuse before creating anything through a link
+  await ensureConfigDir('auth');
+  return guardAuthDir();
 }
 
 function providerFile(provider) {
@@ -119,6 +147,9 @@ const realOps = {
     } finally { await fh.close(); }
   },
   openTemp: (f) => open(f, 'wx', 0o600),
+  readBack: (f) => readFile(f, 'utf8'),
+  unlinkTemp: (f) => unlink(f),
+  lockWaitMs: LOCK_WAIT_MS,
   write: (fh, data) => fh.writeFile(data),
   sync: (fh) => fh.sync(),
   rename: async (a, b) => {
@@ -159,10 +190,12 @@ function tailOf(value) {
 
 function maskRecord(r) {
   // What gets returned over HTTP / shown in cockpit — never the raw value.
+  // The tail is derived from the value, never trusted from the file, and a
+  // stored label that contains the value is hidden.
   return {
     id: r.id,
-    label: r.label,
-    tail: r.tail,
+    label: typeof r.label === 'string' && r.value && r.label.includes(r.value) ? '[label hidden: contains the key]' : r.label,
+    tail: tailOf(r.value),
     addedAt: r.addedAt,
     lastUsedAt: r.lastUsedAt,
     rateLimitedUntil: r.rateLimitedUntil
@@ -185,13 +218,22 @@ function validateDoc(doc, provider) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw bad();
   if (doc.schemaVersion !== undefined && doc.schemaVersion !== 1) throw bad();
   if (!Array.isArray(doc.keys)) throw bad();
+  const ts = (v) => v == null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
   for (const k of doc.keys) {
     if (!k || typeof k !== 'object' || typeof k.id !== 'string' || !k.id || typeof k.value !== 'string' || !k.value) throw bad();
+    if (!(k.label == null || typeof k.label === 'string') || !(k.tail == null || typeof k.tail === 'string')) throw bad();
+    if (!ts(k.addedAt) || !ts(k.updatedAt) || !ts(k.lastUsedAt) || !ts(k.rateLimitedUntil)) throw bad();
   }
+  if (doc.pendingAudit !== undefined && (!Array.isArray(doc.pendingAudit) || doc.pendingAudit.some((p) => !p || typeof p !== 'object' || typeof p.repoRoot !== 'string' || !p.event || typeof p.event.type !== 'string'))) throw bad();
 }
+
+// The exact bytes each read came from, so a write can tell "previous file
+// still there" from "unknown" (WeakMap: never serialized, never enumerable).
+const priorText = new WeakMap();
 
 async function readStore(provider) {
   const f = providerFile(provider);
+  await guardAuthDir();
   let st;
   try { st = await lstat(f); } catch (e) {
     if (e.code === 'ENOENT') return emptyDoc(provider);
@@ -211,6 +253,7 @@ async function readStore(provider) {
   let doc;
   try { doc = JSON.parse(text); } catch { throw fault('corrupt', provider); }
   validateDoc(doc, provider);
+  priorText.set(doc, text);
   return doc;
 }
 
@@ -221,27 +264,44 @@ async function commitStore(provider, doc) {
   const f = providerFile(provider);
   const data = JSON.stringify(doc, null, 2) + '\n';
   const tmp = join(dir, `.${provider}.${randomBytes(6).toString('hex')}.tmp`);
-  const readBack = () => readFile(f, 'utf8').catch(() => null);
-  let fh = null, renamed = false;
+  const before = priorText.has(doc) ? priorText.get(doc) : null; // null = no file before
+  // Read back: the text, null for "no file", or undefined for "could not tell".
+  const readBack = async () => {
+    try { return await ops.readBack(f); } catch (e) { return e.code === 'ENOENT' ? null : undefined; }
+  };
+  const cleanup = async () => {
+    try { await ops.unlinkTemp(tmp); return null; } catch (e) { return e.code === 'ENOENT' ? null : tmp; }
+  };
+  const failed = async (code, e) => {
+    const left = await cleanup();
+    const err = fault(code, provider, e && e.code);
+    if (left) {
+      err.residue = left;
+      err.message += ` A temporary copy that may hold key values could not be removed: ${left} — delete it.`;
+    }
+    return err;
+  };
+  let fh = null;
   try {
     if (ops.onOpenTemp) ops.onOpenTemp(0o600);
     fh = await ops.openTemp(tmp);
     await ops.write(fh, data);
     await ops.sync(fh);
     await fh.close(); fh = null;
-    try {
-      await ops.rename(tmp, f);
-      renamed = true;
-    } catch (e) {
-      // The rename may have happened and still reported failure: the file
-      // itself decides, never an assumption either way.
-      if ((await readBack()) === data) renamed = true;
-      else throw e;
-    }
   } catch (e) {
     if (fh) await fh.close().catch(() => {});
-    if (!renamed) await unlink(tmp).catch(() => {});
-    throw fault('write-failed', provider, e.code);
+    throw await failed('write-failed', e); // before the rename: the store was not touched
+  }
+  try {
+    await ops.rename(tmp, f);
+  } catch (e) {
+    // The rename may have happened and still reported failure: the file
+    // decides. New bytes = committed; the exact previous bytes (or still no
+    // file) = not committed; anything else, or no answer = unconfirmed.
+    const back = await readBack();
+    if (back === data) { await cleanup(); }
+    else if (back === before && back !== undefined) throw await failed('write-failed', e);
+    else throw await failed('commit-unconfirmed', e);
   }
   try { await ops.syncDir(dir); } catch {
     if ((await readBack()) !== data) throw fault('commit-unconfirmed', provider);
@@ -249,31 +309,98 @@ async function commitStore(provider, doc) {
   if (!WIN()) { try { await chmod(f, 0o600); } catch {} }
 }
 
+// ── store lock ─────────────────────────────────────────────────────────────
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try { process.kill(pid, 0); return true; } catch (e) {
+    if (e && e.code === 'ESRCH') return false;
+    if (e && e.code === 'EPERM') return true;
+    return null;
+  }
+}
+const readJson = async (p) => { try { return JSON.parse(await readFile(p, 'utf8')); } catch { return null; } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The owner record is written to a private temp file first and published with
+// link(), which fails if the lock exists: the lock never exists without its
+// owner, so no "bodyless" reclaim is ever needed. A holder is stolen from only
+// when it is on this host and its pid is proven dead (ESRCH), and only if the
+// lock still carries that exact owner. Residual: two processes stealing the
+// SAME dead lock in the same instant can race between the re-read and unlink.
+async function withStoreLock(dir, provider, fn) {
+  const lockPath = join(dir, `.${provider}.lock`);
+  const ownerId = randomBytes(12).toString('hex');
+  const tmp = `${lockPath}.${ownerId}.tmp`;
+  await writeFile(tmp, JSON.stringify({ ownerId, pid: process.pid, host: hostname(), startedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
+  const deadline = Date.now() + ops.lockWaitMs;
+  let held = false, lastCode = null;
+  try {
+    while (!held) {
+      try { await link(tmp, lockPath); held = true; break; } catch (e) {
+        lastCode = e.code;
+        if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw fault('locked', provider, e.code);
+      }
+      const rec = await readJson(lockPath);
+      if (rec && rec.host === hostname() && pidAlive(rec.pid) === false) {
+        const cur = await readJson(lockPath);
+        if (cur && cur.ownerId === rec.ownerId) await unlink(lockPath).catch(() => {});
+        continue;
+      }
+      if (Date.now() > deadline) throw fault('locked', provider, lastCode === 'EEXIST' ? null : lastCode);
+      await sleep(15);
+    }
+  } finally {
+    await unlink(tmp).catch(() => {});
+  }
+  try { return await fn(); } finally {
+    const cur = await readJson(lockPath);
+    if (cur && cur.ownerId === ownerId) await unlink(lockPath).catch(() => {});
+  }
+}
+
 // Serialize read-modify-write per provider. `fn(doc)` returns
-// { changed, result, event? }; the store is committed only when changed.
+// { changed, result, event? }. The change and its spine events (pendingAudit)
+// are committed together; the events are then appended and cleared. Events
+// left pending by an earlier failed append are recorded first, in order, into
+// the repo they belong to.
 async function mutate(repoRoot, provider, fn) {
   validateProviderId(provider);
   const dir = await ensureDir();
-  let out;
-  try {
-    out = await withAppendLock(join(dir, `.${provider}.lock`), async () => {
-      const doc = await readStore(provider);
-      const r = await fn(doc);
-      if (r.changed) await commitStore(provider, doc);
-      return r;
-    }, { maxWaitMs: LOCK_WAIT_MS });
-  } catch (e) {
-    if (e && e.code === 'ELOCKTIMEOUT') throw fault('locked', provider);
-    throw e;
-  }
-  // Metadata events go to the spine after the commit, outside the store lock.
-  for (const ev of [].concat(out.event || [])) await append(repoRoot, ev);
-  return out.result;
+  let auditError = null;
+  const result = await withStoreLock(dir, provider, async () => {
+    const doc = await readStore(provider);
+    const hadPending = Array.isArray(doc.pendingAudit) && doc.pendingAudit.length > 0;
+    const r = await fn(doc);
+    const fresh = [].concat(r.event || []).map((event) => ({ repoRoot, event }));
+    if (!r.changed && !fresh.length && !hadPending) return r.result;
+    const queue = [...(doc.pendingAudit || []), ...fresh];
+    if (!queue.length) { // a change with no events (a lastUsedAt refresh): one commit
+      delete doc.pendingAudit;
+      await commitStore(provider, doc);
+      return r.result;
+    }
+    if (r.changed || fresh.length) {
+      doc.pendingAudit = queue;
+      await commitStore(provider, doc);
+    }
+    const keep = [];
+    for (const p of queue) {
+      if (p.repoRoot !== repoRoot || auditError) { keep.push(p); continue; }
+      try { await append(repoRoot, p.event); } catch (e) { auditError = e; keep.push(p); }
+    }
+    if (keep.length !== queue.length) { // something was recorded: clear it
+      if (keep.length) doc.pendingAudit = keep; else delete doc.pendingAudit;
+      await commitStore(provider, doc);
+    }
+    return r.result;
+  });
+  if (auditError) throw fault('audit-pending', provider, auditError.code);
+  return result;
 }
 
 // ── public API ─────────────────────────────────────────────────────────────
 export async function listProviders() {
-  await ensureDir();
+  await ensureDir(); // throws unsafe-dir for a redirected or shared auth dir
   let entries;
   try { entries = await readdir(authDir(), { withFileTypes: true }); } catch { return []; }
   const out = [];
@@ -283,7 +410,7 @@ export async function listProviders() {
     try {
       validateProviderId(provider);
       const doc = await readStore(provider);
-      out.push({ provider, keyCount: doc.keys.length, activeKeyTail: doc.keys.find((k) => !isRateLimited(k))?.tail || null, fault: null });
+      out.push({ provider, keyCount: doc.keys.length, activeKeyTail: (() => { const k = doc.keys.find((x) => !isRateLimited(x)); return k ? tailOf(k.value) : null; })(), fault: null });
     } catch (e) {
       if (!(e instanceof CredentialStoreError)) throw e;
       // A damaged store is listed with its fault instead of hiding or crashing the list.
@@ -393,7 +520,7 @@ export async function credentialStatus(provider) {
   if (doc.keys.length === 0) return { state: 'no-keys' };
   const now = Date.now();
   const ready = doc.keys.find((k) => !isRateLimited(k, now));
-  if (ready) return { state: 'ready', keyId: ready.id, tail: ready.tail };
+  if (ready) return { state: 'ready', keyId: ready.id, tail: tailOf(ready.value) };
   const next = doc.keys.map((k) => k.rateLimitedUntil).sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
   return { state: 'all-rate-limited', nextReadyAt: next };
 }
